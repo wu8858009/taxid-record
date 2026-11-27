@@ -368,3 +368,39 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
   .top .cloudst .ct { display: none; }
   .mbrand b { font-size: 16px; }
 }
+
+/* 大字顯示的條碼／QR Code */
+.codebox { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 18px; }
+.bcode { background: #fff; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); max-width: 100%; }
+.bcode svg { display: block; max-width: 100%; height: auto; }
+.bcode svg[aria-label^="條碼"] { width: 420px; }
+.bcode img, .bcode svg:not([aria-label^="條碼"]) { width: 180px; height: 180px; }
+
+/* 重複資料檢查 */
+.sheet.wide { width: min(920px, 100%); }
+.dpair { border: 1px solid var(--line); border-radius: 14px; margin-bottom: 12px; overflow: hidden; }
+.dwhy { display: flex; align-items: center; gap: 6px; padding: 9px 14px; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.dcols { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; }
+.dvs { display: grid; place-items: center; color: var(--muted); font-size: 18px; padding: 0 4px; }
+.dside { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.dside .btn { margin-top: auto; align-self: flex-start; }
+.dno { font: 700 18px/1.3 var(--mono); letter-spacing: .08em; color: var(--pri-ink); }
+.dnm { font-weight: 700; font-size: 15px; }
+.dmeta { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+@media (max-width: 640px) { .dcols { grid-template-columns: 1fr; } .dvs { padding: 0; transform: rotate(90deg); } }
+.nv.amber .ic { color: #fbbf24; }
+.nv.amber i { background: rgba(251, 191, 36, .18); color: #fde68a; }
+
+/* 每週自動檢查 */
+.switch { display: flex; align-items: center; gap: 12px; margin: 4px 0 14px; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.switch .sl { position: relative; width: 46px; height: 26px; border-radius: 99px; background: var(--line); transition: background .15s; flex: none; }
+.switch .sl::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s; }
+.switch input:checked + .sl { background: var(--pri); }
+.switch input:checked + .sl::after { transform: translateX(20px); }
+.switch input:focus-visible + .sl { outline: 2px solid var(--pri); outline-offset: 2px; }
+.lastchk { background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+.chg { margin: 8px 0 4px; padding-left: 18px; }
+.chg li { margin: 3px 0; }
+.callout { border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.7; }
+.callout.bad { background: var(--bad-soft); color: var(--text); border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); }
