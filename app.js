@@ -1,7 +1,7 @@
 /* 統編紀錄系統 — 網頁版與桌面版共用（桌面版網址帶 ?desktop=1，資料改存 %APPDATA%\TaxIdRecord） */
 (function () {
   'use strict';
-  const VERSION = '1.4.0';
+  const VERSION = '1.4.1';
   const T = window.TaxId;
   const LS_KEY = 'taxid.db';
   const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -120,14 +120,17 @@
     el.textContent = msg;
     el.className = 'toast' + (kind ? ' ' + kind : '');
     el.hidden = false;
+    const up = document.getElementById('upd'); // 更新提示在畫面上時，訊息放在它上方
+    el.style.bottom = up && !up.hidden ? (innerHeight - up.getBoundingClientRect().top + 10) + 'px' : '';
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, kind === 'err' ? 4500 : 2200);
   }
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) {
       const ta = document.createElement('textarea');
-      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select();
+      ta.value = text; ta.readOnly = true; // readonly：iPhone 不會跳出鍵盤
+      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
       let ok = false;
       try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
       ta.remove();
@@ -643,6 +646,19 @@
       const p = await a.export_file(btoa(bin), filename);
       if (p) toast('已儲存：' + p, 'ok');
       return p;
+    }
+    const touch = matchMedia('(hover: none) and (pointer: coarse)').matches;
+    if (touch && navigator.canShare) {
+      try {
+        const file = new File([bytes], filename, { type: mime });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: filename });
+          toast('已輸出 ' + filename, 'ok');
+          return filename;
+        }
+      } catch (e) {
+        if (e.name === 'AbortError') return ''; // 使用者取消分享
+      }
     }
     const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
     const el = document.createElement('a');
@@ -1309,6 +1325,7 @@
     if (e.target.id === 'q' && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
       const first = filtered()[0];
       if (first && view.q.trim()) { e.preventDefault(); copyItem(first, 'no'); }
+      if (matchMedia('(pointer: coarse)').matches) e.target.blur(); // 手機：收起鍵盤
       return;
     }
     if ((e.ctrlKey && (e.key === 'f' || e.key === 'k')) || (e.key === '/' && !inField)) { e.preventDefault(); $('#q').focus(); $('#q').select(); return; }
@@ -1318,6 +1335,12 @@
   /* ---------- 啟動 ---------- */
   async function start() {
     if (DESKTOP) document.documentElement.classList.add('desktop');
+    const topBar = document.querySelector('.top');
+    const setHH = () => document.documentElement.style.setProperty('--hh', topBar.getBoundingClientRect().height + 'px');
+    setHH();
+    if (window.ResizeObserver) new ResizeObserver(setHH).observe(topBar);
+    const mq = matchMedia('(max-width: 640px)');
+    (mq.addEventListener ? mq.addEventListener.bind(mq, 'change') : mq.addListener.bind(mq))(() => renderList());
     await load();
     render();
     Cloud.start();

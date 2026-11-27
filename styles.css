@@ -82,7 +82,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .mainwrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .top {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px;
-  padding: 14px 28px; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(10px);
+  padding: 14px 28px; background: color-mix(in srgb, var(--bg) 86%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
 .ttl small { display: block; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
@@ -132,7 +132,7 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
 .k4.alert b { color: var(--bad); }
 
 /* ===== 搜尋 ===== */
-.searchbar { position: sticky; top: 71px; z-index: 10; background: var(--bg); padding: 2px 0 8px; }
+.searchbar { position: sticky; top: var(--hh, 71px); z-index: 10; background: var(--bg); padding: 2px 0 8px; }
 .sbox { position: relative; display: flex; align-items: center; }
 .sbox > svg { position: absolute; left: 16px; width: 20px; height: 20px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; pointer-events: none; }
 .sbox input {
@@ -254,7 +254,7 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
 .empty .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
 
 /* ===== 對話框 ===== */
-.modal { position: fixed; inset: 0; z-index: 50; background: rgba(6, 20, 26, .5); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 16px; animation: fade .15s ease-out; }
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(6, 20, 26, .5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 16px; animation: fade .15s ease-out; }
 .sheet { background: var(--surface); border-radius: 18px; width: min(640px, 100%); max-height: calc(100dvh - 32px); overflow: auto; box-shadow: var(--sh-3); border: 1px solid var(--line); animation: rise .18s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(10px) scale(.985); opacity: 0; } }
@@ -293,7 +293,7 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
 .modal.big .sheet { width: min(900px, 100%); }
 .bigv { padding: 34px 28px 0; text-align: center; }
 .bigv .lbl { display: inline-block; color: var(--pri-ink); background: var(--pri-soft); font-size: 13px; font-weight: 700; letter-spacing: .4em; padding: 4px 14px 4px 20px; border-radius: 99px; }
-.bno { font-family: var(--mono); font-size: clamp(54px, 12vw, 118px); font-weight: 800; color: var(--text); line-height: 1.1; margin: 14px 0 10px; letter-spacing: .08em; user-select: all; font-variant-numeric: tabular-nums; }
+.bno { font-family: var(--mono); font-size: clamp(54px, 12vw, 118px); font-weight: 800; color: var(--text); line-height: 1.1; margin: 14px 0 10px; letter-spacing: .08em; user-select: all; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bname { font-size: clamp(22px, 4.2vw, 36px); font-weight: 700; user-select: all; }
 .baddr { color: var(--muted); margin-top: 6px; font-size: 15px; }
 .bigv .foot { margin: 26px -28px 0; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--surface-2); }
@@ -332,7 +332,6 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
   .chips { display: flex; }
   .bar { flex-direction: column; align-items: stretch; }
   .bar-r { margin-left: 0; justify-content: space-between; }
-  .searchbar { top: 58px; }
   main { padding: 14px max(14px, env(safe-area-inset-left)) calc(40px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 640px) {
@@ -415,3 +414,26 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
 .upd .ut { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.4; }
 .upd .ut small { color: var(--muted); font-size: 12.5px; }
 @media (max-width: 640px) { .upd { left: 12px; right: 12px; flex-wrap: wrap; } .upd .ut { flex-basis: calc(100% - 40px); } }
+
+/* ===== 手機修正（v1.4.1） ===== */
+/* .m-only 用 !important 顯示，要讓 hidden 屬性仍然有效 */
+.m-only[hidden], [hidden] { display: none !important; }
+/* 觸控裝置沒有滑鼠移入：不要卡在 hover 的位移，表格操作鈕直接顯示 */
+@media (hover: none) {
+  .kpi:hover { transform: none; box-shadow: var(--sh-1); }
+  .tbl .c-act .acts { opacity: 1; }
+}
+/* 更新提示出現時，訊息往上移，不要疊在一起 */
+@media (max-width: 999px) {
+  /* iPhone 輸入框字小於 16px 時點下去會自動放大畫面 */
+  input, select, textarea, .f input, .f textarea, .sort select { font-size: 16px; }
+  .f input.big { font-size: 23px; }
+}
+@media (max-width: 640px) {
+  .bigv { padding: 24px 14px 0; }
+  .bno { font-size: clamp(38px, 12.5vw, 64px); letter-spacing: .04em; }
+  .bigv .foot { margin: 22px -14px 0; padding: 12px 14px; }
+  .bigv .foot .btn { flex: 1 1 auto; }
+  .bcode { padding: 8px 10px; }
+  .upd { bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
