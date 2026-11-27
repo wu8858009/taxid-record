@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -58,6 +59,12 @@ class Api:
 
     def data_path(self):
         return str(DATA_FILE)
+
+    def open_url(self, url):
+        """用預設瀏覽器開啟 Google 試算表（只允許 Google 網址）"""
+        if not str(url).startswith("https://docs.google.com/"):
+            return False
+        return webbrowser.open(url)
 
     def lookup(self, no):
         """備援查詢：直接問經濟部商工登記 API（g0v 連不上時用）"""

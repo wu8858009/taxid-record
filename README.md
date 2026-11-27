@@ -12,6 +12,12 @@
 - 匯出 Excel（統編保留開頭 0）、匯入 Excel／CSV（自動辨識欄位、補回被 Excel 吃掉的 0、Big5 CSV 也可）
 - 批次更新公司資料、JSON 完整備份／還原
 
+## Google 雲端同步（v1.1）
+- 工具 → Google 雲端同步：輸入雲端網址與同步密碼（第一次連線時設定），電腦與手機自動同步
+- 資料存在 Google 試算表「統編紀錄 雲端資料」的「統編紀錄」分頁，可直接在試算表修改或新增；要刪除請在「已刪除」填「是」
+- 後端程式：cloud/Code.gs（clasp 管理，.clasp.json 不進版控）。更新：`cd cloud && clasp push --force && clasp update-deployment <部署ID>`
+- 測試請用模擬後端，不要對正式網址送 ping（第一次 ping 會設定密碼）
+
 ## 資料位置
 - 網頁版：該裝置瀏覽器的 localStorage（換手機前請先備份）
 - 桌面版：`%APPDATA%\TaxIdRecord\data.json`，每天自動備份到 `backups\`（保留 30 份）

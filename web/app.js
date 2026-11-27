@@ -1,7 +1,7 @@
 /* 統編紀錄系統 — 網頁版與桌面版共用（桌面版網址帶 ?desktop=1，資料改存 %APPDATA%\TaxIdRecord） */
 (function () {
   'use strict';
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const T = window.TaxId;
   const LS_KEY = 'taxid.db';
   const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -17,7 +17,7 @@
   let db = blank();
   const view = { q: '', tag: '', sort: localGet('taxid.sort') || 'recent', online: null };
 
-  function blank() { return { app: 'TaxIdRecord', v: 1, items: [], tags: [] }; }
+  function blank() { return { app: 'TaxIdRecord', v: 1, items: [], cloud: null }; }
   function localGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function localSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 私密模式 */ } }
 
@@ -36,6 +36,8 @@
   function normalize(d) {
     const out = blank();
     out.items = (Array.isArray(d && d.items) ? d.items : []).filter((x) => x && x.no).map(fix);
+    const c = d && d.cloud;
+    if (c && c.url && c.pw) out.cloud = { url: String(c.url), pw: String(c.pw), rev: +c.rev || 0, pushedAt: +c.pushedAt || 0, on: c.on !== false, lastOk: +c.lastOk || 0, sheet: c.sheet || '' };
     return out;
   }
   function fix(x) {
@@ -49,8 +51,11 @@
     it.createdAt = +x.createdAt || now();
     it.updatedAt = +x.updatedAt || it.createdAt;
     it.checkedAt = +x.checkedAt || 0;
+    it.deleted = !!x.deleted; // 刪除只做標記，雲端同步時其他裝置才會知道
+    it.ut = +x.ut || 0; // 使用次數最後變動時間（同步用）
     return it;
   }
+  const live = () => db.items.filter((x) => !x.deleted);
   function toTags(v) {
     const a = Array.isArray(v) ? v : String(v || '').split(/[,，、;；/|]/);
     return [...new Set(a.map((s) => String(s).trim()).filter(Boolean))];
@@ -59,6 +64,7 @@
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, 300);
+    Cloud.schedule();
   }
   async function flush() {
     clearTimeout(saveTimer);
@@ -130,7 +136,7 @@
     const text = what === 'name' ? it.name : it.no;
     if (!text) return;
     if (await copyText(text)) {
-      it.uses++; it.lastUsed = now(); save();
+      it.uses++; it.lastUsed = now(); it.ut = now(); save();
       toast(`已複製 ${what === 'name' ? '抬頭' : '統編'}：${text}`, 'ok');
       renderList();
     } else toast('無法複製，請手動選取', 'err');
@@ -155,10 +161,11 @@
   }
   const allTags = () => {
     const m = new Map();
-    for (const it of db.items) for (const t of it.tags) m.set(t, (m.get(t) || 0) + 1);
+    for (const it of live()) for (const t of it.tags) m.set(t, (m.get(t) || 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'));
   };
-  const findNo = (no, exceptId) => db.items.find((x) => x.no === no && x.id !== exceptId);
+  const findNo = (no, exceptId) => db.items.find((x) => !x.deleted && x.no === no && x.id !== exceptId);
+  const findDead = (no) => db.items.find((x) => x.deleted && x.no === no);
 
   /* ---------- 篩選與排序 ---------- */
   function matches(it, q) {
@@ -171,7 +178,7 @@
   }
   function filtered() {
     const q = view.q.trim();
-    let list = db.items.filter((it) => matches(it, q) && (!view.tag || (view.tag === '★' ? it.star : it.tags.includes(view.tag))));
+    let list = live().filter((it) => matches(it, q) && (!view.tag || (view.tag === '★' ? it.star : it.tags.includes(view.tag))));
     const by = {
       recent: (a, b) => (b.lastUsed || b.createdAt) - (a.lastUsed || a.createdAt),
       uses: (a, b) => b.uses - a.uses || b.lastUsed - a.lastUsed,
@@ -214,10 +221,10 @@
   }
 
   function renderChips() {
-    const tags = allTags(), stars = db.items.filter((x) => x.star).length;
+    const tags = allTags(), stars = live().filter((x) => x.star).length, total = live().length;
     if (view.tag && view.tag !== '★' && !tags.some(([t]) => t === view.tag)) view.tag = '';
     $('#chips').innerHTML = [
-      `<button class="chip ${view.tag ? '' : 'on'}" data-tag="">全部 <i>${db.items.length}</i></button>`,
+      `<button class="chip ${view.tag ? '' : 'on'}" data-tag="">全部 <i>${total}</i></button>`,
       stars ? `<button class="chip star ${view.tag === '★' ? 'on' : ''}" data-tag="★">★ 常用 <i>${stars}</i></button>` : '',
       ...tags.map(([t, n]) => `<button class="chip ${view.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)} <i>${n}</i></button>`),
     ].join('');
@@ -226,10 +233,11 @@
   function renderList() {
     if (!$('#list')) return;
     renderChips();
-    $('#count').textContent = db.items.length ? `共 ${db.items.length} 筆` : '';
+    const total = live().length;
+    $('#count').textContent = total ? `共 ${total} 筆` : '';
     const q = view.q.trim(), list = filtered();
     renderHint(q, list);
-    if (!db.items.length) {
+    if (!total) {
       $('#list').innerHTML = `<div class="empty">
         <div class="big">還沒有任何統編紀錄</div>
         <p>按「＋ 新增」輸入統編，系統會自動檢查號碼並從經濟部資料帶入公司名稱。<br>已經有 Excel 名單？用「匯入」一次加進來。</p>
@@ -422,7 +430,7 @@
       }
       if (b.dataset.act === 'cancel') closeModal();
       if (b.dataset.act === 'del' && confirm(`確定刪除「${it.no} ${it.name}」？`)) {
-        db.items = db.items.filter((x) => x.id !== it.id);
+        it.deleted = true; it.updatedAt = now();
         save(); closeModal(); renderList(); toast('已刪除');
       }
     });
@@ -433,14 +441,21 @@
       const dup = findNo(no, it && it.id);
       if (dup) { toast(`統編 ${no} 已經在紀錄中（${dup.name || '未命名'}）`, 'err'); return; }
       if (!T.valid(no) && !confirm(`統編 ${no} 的檢查碼不符，可能打錯了。\n仍要儲存嗎？`)) return;
-      const rec = it || { id: uid(), uses: 0, lastUsed: 0, createdAt: now() };
+      // 雲端以統編當作每一筆的識別：改了統編 = 舊統編標記刪除、新統編另成一筆
+      let rec = it;
+      if (!it || it.no !== no) {
+        const dead = findDead(no);
+        rec = dead || fix({ no, createdAt: now() });
+        if (it) { Object.assign(rec, { uses: it.uses, lastUsed: it.lastUsed, ut: now() }); it.deleted = true; it.updatedAt = now(); }
+        rec.deleted = false;
+        if (!dead) db.items.push(rec);
+      }
       Object.assign(rec, {
         no, name: f.name.value.trim(), boss: f.boss.value.trim(), addr: f.addr.value.trim(), tel: f.tel.value.trim(),
         contact: f.contact.value.trim(), email: f.email.value.trim(), tags: toTags(f.tags.value), note: f.note.value.trim(),
         star: f.star.checked, status: f.status.value, updatedAt: now(),
       });
       if (f.dataset.checked) rec.checkedAt = now();
-      if (!it) db.items.push(fix(rec));
       save(); closeModal(); renderList();
       toast(it ? '已儲存' : `已新增 ${no} ${rec.name}`, 'ok');
     });
@@ -475,6 +490,7 @@
     const m = modal(`
       <div class="tools">
         <h2>工具</h2>
+        <button class="trow" data-act="cloud"><b>☁ Google 雲端同步</b><span>${Cloud.on() ? `已連線：資料存在 Google 試算表，各裝置自動同步（${esc(Cloud.label())}）` : '把資料存到你的 Google 試算表，電腦、手機自動同步'}</span></button>
         <button class="trow" data-act="xlsx"><b>📊 匯出 Excel</b><span>所有統編存成 .xlsx（統編保留開頭的 0）</span></button>
         <button class="trow" data-act="import"><b>📥 匯入 Excel / CSV</b><span>自動找出「統編、名稱、地址、電話…」欄位；重複的統編只補空白欄位</span></button>
         <button class="trow" data-act="refresh"><b>🔄 批次更新公司資料</b><span>向經濟部資料查詢所有統編，補齊空白的名稱／地址並更新登記狀態（歇業會標紅）</span></button>
@@ -493,7 +509,8 @@
       if (act === 'xlsx') exportXlsx();
       if (act === 'import') pickFile('.xlsx,.csv,.txt', importFile);
       if (act === 'refresh') refreshAll();
-      if (act === 'backup') download(new TextEncoder().encode(JSON.stringify(db, null, 1)), `統編紀錄備份_${ymd()}.json`, 'application/json');
+      if (act === 'backup') download(new TextEncoder().encode(JSON.stringify({ ...db, cloud: undefined, items: live() }, null, 1)), `統編紀錄備份_${ymd()}.json`, 'application/json');
+      if (act === 'cloud') cloudBox();
       if (act === 'restore') pickFile('.json', restore);
     });
   }
@@ -526,14 +543,14 @@
 
   function exportRows() {
     const head = ['統一編號', '公司名稱／抬頭', '負責人', '地址', '電話', '聯絡人', 'Email', '分類', '備註', '常用', '使用次數', '最近使用', '登記狀態', '檢查碼'];
-    const items = [...db.items].sort((a, b) => (b.star - a.star) || a.name.localeCompare(b.name, 'zh-Hant'));
+    const items = live().sort((a, b) => (b.star - a.star) || a.name.localeCompare(b.name, 'zh-Hant'));
     return [head.map((h) => ({ v: h, s: 1 })), ...items.map((it) => [
       it.no, it.name, it.boss, it.addr, it.tel, it.contact, it.email, it.tags.join('、'), it.note,
       it.star ? '★' : '', it.uses || null, dateStr(it.lastUsed), it.status, T.valid(it.no) ? '正確' : '不符',
     ])];
   }
   function exportXlsx() {
-    if (!db.items.length) return toast('目前沒有資料可以匯出', 'err');
+    if (!live().length) return toast('目前沒有資料可以匯出', 'err');
     const bytes = XLSXW.build([{ name: '統編紀錄', cols: [12, 34, 10, 40, 15, 10, 24, 14, 24, 6, 9, 12, 12, 8], rows: exportRows(), freeze: 1 }]);
     return download(bytes, `統編紀錄_${ymd()}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }
@@ -610,7 +627,10 @@
         if (raw.star && !ex.star) { ex.star = true; ch = true; }
         if (ch) { ex.updatedAt = now(); upd++; }
       } else {
-        db.items.push(fix(Object.assign({}, raw, { id: undefined, createdAt: now() })));
+        const rec = fix(Object.assign({}, raw, { id: undefined, createdAt: now() }));
+        const dead = findDead(rec.no);
+        if (dead) Object.assign(dead, rec, { id: dead.id, deleted: false, updatedAt: now() });
+        else db.items.push(rec);
         add++;
       }
     }
@@ -641,25 +661,30 @@
       const d = JSON.parse(await readText(file));
       if (!d || !Array.isArray(d.items)) throw new Error('不是統編紀錄的備份檔');
       const n = normalize(d);
-      const choice = db.items.length ? await ask('還原備份', `備份裡有 ${n.items.length} 筆，目前有 ${db.items.length} 筆。`, [['merge', '合併（保留目前資料）'], ['replace', '整個取代'], ['', '取消']]) : 'replace';
+      n.items = n.items.filter((x) => !x.deleted);
+      const cur = live().length;
+      const choice = cur ? await ask('還原備份', `備份裡有 ${n.items.length} 筆，目前有 ${cur} 筆。${Cloud.on() ? '（雲端也會一起更新）' : ''}`, [['merge', '合併（保留目前資料）'], ['replace', '整個取代'], ['', '取消']]) : 'replace';
       if (!choice) return;
-      if (choice === 'replace') db = n;
-      else {
-        for (const it of n.items) {
-          const ex = findNo(it.no);
-          if (!ex) db.items.push(it);
-          else if (it.updatedAt > ex.updatedAt) Object.assign(ex, it, { id: ex.id, uses: Math.max(ex.uses, it.uses), lastUsed: Math.max(ex.lastUsed, it.lastUsed) });
+      const t = now(), keep = new Set(n.items.map((x) => x.no));
+      if (choice === 'replace') { // 不在備份裡的標記刪除（雲端才會跟著刪）
+        for (const x of live()) if (!keep.has(x.no)) { x.deleted = true; x.updatedAt = t; }
+      }
+      for (const it of n.items) {
+        const ex = db.items.find((x) => x.no === it.no);
+        if (!ex) { it.updatedAt = t; db.items.push(it); continue; }
+        if (choice === 'replace' || ex.deleted || it.updatedAt > ex.updatedAt) {
+          Object.assign(ex, it, { id: ex.id, deleted: false, updatedAt: t, uses: Math.max(ex.uses, it.uses), lastUsed: Math.max(ex.lastUsed, it.lastUsed) });
         }
       }
       save(); renderList();
-      toast(`已還原，共 ${db.items.length} 筆`, 'ok');
+      toast(`已還原，共 ${live().length} 筆`, 'ok');
     } catch (e) { toast('還原失敗：' + e.message, 'err'); }
   }
 
   let refreshing = false;
   async function refreshAll() {
     if (refreshing) return;
-    const list = db.items.filter((x) => T.valid(x.no));
+    const list = live().filter((x) => T.valid(x.no));
     if (!list.length) return toast('沒有可以查詢的統編', 'err');
     refreshing = true;
     let done = 0, filled = 0, bad = 0, miss = 0, fail = 0;
@@ -675,6 +700,8 @@
           let ch = false;
           for (const k of ['name', 'boss', 'addr']) if (!it[k] && r[k]) { it[k] = r[k]; ch = true; }
           if (ch) filled++;
+          if (r.status && r.status !== it.status) ch = true;
+          if (ch) it.updatedAt = now();
           it.status = r.status || it.status;
           it.checkedAt = now();
           if (T.badStatus(it.status)) bad++;
@@ -701,6 +728,218 @@
     });
   }
 
+  /* ---------- Google 雲端同步（Apps Script + 試算表，見 cloud/Code.gs） ---------- */
+  const Cloud = {
+    busy: false, again: false, timer: 0, poll: 0, state: '', err: '',
+    on() { return !!(db.cloud && db.cloud.on && db.cloud.url && db.cloud.pw); },
+    async req(body, c = db.cloud) {
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 45000);
+      try {
+        const r = await fetch(c.url, { method: 'POST', body: JSON.stringify({ ...body, pw: c.pw }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal });
+        const t = await r.text();
+        let j;
+        try { j = JSON.parse(t); } catch (e) { throw new Error(r.ok ? '雲端回應格式不對（網址正確嗎？）' : '雲端錯誤 HTTP ' + r.status); }
+        if (!j.ok) { const e = new Error(j.err || '雲端錯誤'); e.auth = !!j.auth; throw e; }
+        return j;
+      } catch (e) {
+        if (e.name === 'AbortError') throw new Error('連線逾時');
+        if (e instanceof TypeError) throw new Error('無法連線（請檢查網路）');
+        throw e;
+      } finally { clearTimeout(to); }
+    },
+    wire(it) {
+      return { no: it.no, name: it.name, boss: it.boss, addr: it.addr, tel: it.tel, contact: it.contact, email: it.email, tags: it.tags, note: it.note,
+        star: it.star, status: it.status, uses: it.uses, lastUsed: it.lastUsed, deleted: it.deleted, createdAt: it.createdAt, at: it.updatedAt };
+    },
+    changes(since) { return db.items.filter((it) => it.updatedAt > since || it.ut > since).map((it) => this.wire(it)); },
+    pending() { return db.cloud ? this.changes(db.cloud.pushedAt).length : 0; },
+    merge(rows) {
+      let ch = false;
+      for (const x of rows || []) {
+        if (!x || !/^\d{8}$/.test(x.no)) continue;
+        // 同一個統編在本機若有兩筆（刪除標記 + 新的），以沒刪除的為準
+        const l = db.items.find((i) => i.no === x.no && !i.deleted) || db.items.find((i) => i.no === x.no);
+        if (!l) { db.items.push(fix({ ...x, updatedAt: x.at })); ch = true; continue; }
+        const uses = Math.max(l.uses, +x.uses || 0), lastUsed = Math.max(l.lastUsed, +x.lastUsed || 0);
+        if ((+x.at || 0) > l.updatedAt) {
+          Object.assign(l, fix({ ...x, id: l.id, updatedAt: x.at, uses, lastUsed, ut: l.ut, checkedAt: l.checkedAt, createdAt: x.createdAt || l.createdAt }));
+          ch = true;
+        } else if (uses !== l.uses || lastUsed !== l.lastUsed) { l.uses = uses; l.lastUsed = lastUsed; ch = true; }
+      }
+      // 清掉多餘的刪除標記（同統編已有有效的一筆）
+      const liveNos = new Set(live().map((i) => i.no));
+      const before = db.items.length;
+      db.items = db.items.filter((i) => !(i.deleted && liveNos.has(i.no)));
+      return ch || db.items.length !== before;
+    },
+    schedule(ms = 1500) { if (!this.on()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.sync(), ms); },
+    async sync() {
+      if (!this.on()) return false;
+      if (this.busy) { this.again = true; return false; }
+      clearTimeout(this.timer);
+      this.busy = true; this.show('sync');
+      const c = db.cloud;
+      try {
+        const t0 = now() - 1;
+        const r = await this.req({ a: 'sync', since: c.rev, items: this.changes(c.pushedAt) });
+        if (db.cloud !== c || !this.on()) return false;
+        const changed = this.merge(r.items);
+        c.rev = r.rev; c.pushedAt = t0; c.lastOk = now();
+        if (r.sheet) c.sheet = r.sheet;
+        await flush();
+        this.err = ''; this.show('ok');
+        if (changed) refresh();
+        return true;
+      } catch (e) {
+        this.err = e.message; this.show(e.auth ? 'auth' : 'err');
+        return false;
+      } finally {
+        this.busy = false;
+        if (this.again) { this.again = false; this.schedule(300); }
+      }
+    },
+    async tick() {
+      if (document.hidden || this.busy || !this.on()) return;
+      if (this.state !== 'ok' || this.pending()) return this.sync();
+      try {
+        const r = await this.req({ a: 'rev' });
+        if (r.rev !== db.cloud.rev) this.sync();
+      } catch (e) { this.err = e.message; this.show(e.auth ? 'auth' : 'err'); }
+    },
+    start() {
+      clearInterval(this.poll);
+      if (!this.on()) { this.show(''); return; }
+      this.poll = setInterval(() => this.tick(), 15000);
+      this.sync();
+    },
+    label() {
+      const m = { sync: '同步中…', ok: '已同步', err: '離線：' + this.err, auth: '密碼錯誤' };
+      return m[this.state] || '尚未同步';
+    },
+    show(s) {
+      this.state = s;
+      const e = $('#cloudst');
+      if (!e) return;
+      const map = { sync: ['☁ 同步中', ''], ok: ['☁ 已同步', 'ok'], err: ['☁ 離線', 'bad'], auth: ['☁ 密碼錯誤', 'bad'] };
+      const [t, cls] = map[s] || ['', ''];
+      e.textContent = t; e.className = 'cloudst ' + cls; e.hidden = !t;
+      e.title = s === 'ok' ? '資料存在 Google 試算表　最後同步 ' + new Date(db.cloud.lastOk).toLocaleTimeString('zh-TW', { hour12: false }) : this.err;
+      const box = $('#cloudinfo'); if (box) box.innerHTML = cloudInfo();
+    },
+  };
+  let pendingRefresh = false;
+  function refresh() {
+    const a = document.activeElement;
+    if (document.querySelector('.modal') || (a && a.matches && a.matches('.modal input, .modal textarea'))) { pendingRefresh = true; return; }
+    pendingRefresh = false;
+    renderList();
+  }
+  new MutationObserver(() => { if (pendingRefresh && !document.querySelector('.modal')) refresh(); }).observe(document.body, { childList: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) Cloud.tick(); });
+  window.addEventListener('online', () => Cloud.tick());
+
+  async function connectCloud(url, pw) {
+    url = url.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url) && !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/.test(url)) throw new Error('網址格式不對，應該像 https://script.google.com/macros/s/…/exec');
+    if (pw.length < 4) throw new Error('密碼至少 4 個字');
+    const c = { url, pw, rev: 0, pushedAt: 0, on: true, lastOk: 0, sheet: '' };
+    const r = await Cloud.req({ a: 'ping' }, c);
+    let mode = 'merge';
+    if (r.counts.items > 0 && live().length) {
+      mode = await ask('雲端已經有資料', `雲端有 ${r.counts.items} 筆，這台裝置有 ${live().length} 筆。要怎麼處理？`,
+        [['merge', '合併（兩邊都保留）'], ['replace', '改用雲端資料'], ['', '取消']]);
+      if (!mode) return null;
+    }
+    if (mode === 'replace') db.items = [];
+    db.cloud = c;
+    if (r.sheet) c.sheet = r.sheet;
+    await flush();
+    const ok = await Cloud.sync();
+    Cloud.start();
+    if (!ok) throw new Error(Cloud.err || '同步失敗');
+    return { claimed: r.claimed, mode, cloudHad: r.counts.items };
+  }
+  function cloudInfo() {
+    if (!Cloud.on()) return '';
+    const c = db.cloud;
+    return `<div class="cst ${Cloud.state === 'ok' ? 'ok' : Cloud.state === 'sync' ? '' : 'bad'}">● ${esc(Cloud.label())}${c.lastOk ? `　<span class="muted">最後同步 ${new Date(c.lastOk).toLocaleString('zh-TW', { hour12: false })}</span>` : ''}</div>`;
+  }
+  async function openSheet() {
+    const url = db.cloud && db.cloud.sheet;
+    if (!url) return toast('還不知道試算表網址，請先同步一次', 'err');
+    if (DESKTOP) { const a = await api(); if (a) a.open_url(url); } else window.open(url, '_blank', 'noopener');
+  }
+  function cloudBox() {
+    const on = Cloud.on(), c = db.cloud || {};
+    const m = modal(on ? `
+      <div class="tools">
+        <h2>☁ Google 雲端同步</h2>
+        <div id="cloudinfo">${cloudInfo()}</div>
+        <p class="muted small">資料存在你的 Google 試算表，這台裝置修改後幾秒內會自動上傳；其他裝置每 15 秒檢查一次更新。也可以直接在試算表上修改或新增（要刪除請在「已刪除」欄填「是」）。</p>
+        <div class="foot">
+          <button class="btn primary" data-c="now">立即同步</button>
+          <button class="btn" data-c="sheet">開啟 Google 試算表</button>
+          <button class="btn" data-c="pw">修改密碼</button>
+          <span class="sp"></span>
+          <button class="btn danger" data-c="off">中斷連線</button>
+          <button class="btn" data-c="close">關閉</button>
+        </div>
+      </div>` : `
+      <form class="tools ed">
+        <h2>☁ 連線 Google 雲端</h2>
+        <p class="muted small">連線後，資料會存到 Google 試算表，電腦（exe）和手機（網頁版）輸入同一組網址和密碼，就會自動同步。<br>
+        第一次連線時輸入的密碼就是之後所有裝置共用的同步密碼（至少 4 個字），請記下來。</p>
+        <div class="f"><label for="curl">雲端網址</label><input id="curl" name="url" value="${esc(c.url || window.TAXID_CLOUD_URL || '')}" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
+        <div class="f"><label for="cpw">同步密碼</label><input id="cpw" name="pw" type="password" autocomplete="current-password" value=""></div>
+        <div id="cmsg" class="vs"></div>
+        <div class="foot"><span class="sp"></span><button type="button" class="btn" data-c="close">取消</button><button class="btn primary" type="submit">連線並同步</button></div>
+      </form>`);
+    m.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-c]');
+      if (!b) return;
+      const k = b.dataset.c;
+      if (k === 'close') return closeModal();
+      if (k === 'sheet') return openSheet();
+      if (k === 'now') {
+        b.disabled = true;
+        const ok = await Cloud.sync();
+        b.disabled = false;
+        toast(ok ? '同步完成' : '同步失敗：' + Cloud.err, ok ? 'ok' : 'err');
+      }
+      if (k === 'pw') {
+        const np = prompt('新的同步密碼（至少 4 個字）。\n改完後，其他裝置要重新輸入新密碼才能同步：');
+        if (np == null) return;
+        if (np.length < 4) return toast('密碼至少 4 個字', 'err');
+        try { await Cloud.req({ a: 'setpw', newpw: np }); db.cloud.pw = np; await flush(); toast('密碼已修改', 'ok'); } catch (err) { toast('修改失敗：' + err.message, 'err'); }
+      }
+      if (k === 'off') {
+        if (!confirm('中斷雲端連線？\n這台裝置會保留目前的資料，但之後不會再同步；Google 試算表裡的資料不會被刪除。')) return;
+        await Cloud.sync();
+        db.cloud = null; await flush(); Cloud.start(); closeModal(); toast('已中斷雲端連線');
+      }
+    });
+    const f = $('form', m);
+    if (f) {
+      setTimeout(() => (f.url.value ? f.pw : f.url).focus(), 30);
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = $('[type=submit]', f), msg = $('#cmsg', f);
+        btn.disabled = true; btn.textContent = '連線中…'; msg.className = 'vs'; msg.textContent = '';
+        try {
+          const r = await connectCloud(f.url.value, f.pw.value);
+          if (!r) { btn.disabled = false; btn.textContent = '連線並同步'; return; }
+          closeModal(); renderList();
+          alertBox('已連上 Google 雲端', r.claimed ? '這是第一次連線，剛剛輸入的密碼已設為同步密碼。<br>在其他裝置的「工具 → Google 雲端同步」輸入同一組網址和密碼即可同步。'
+            : `已同步，目前共 ${live().length} 筆。`);
+        } catch (err) {
+          msg.className = 'vs bad'; msg.textContent = err.message;
+          btn.disabled = false; btn.textContent = '連線並同步';
+        }
+      });
+    }
+  }
+
   /* ---------- 事件 ---------- */
   const itemOf = (el) => { const a = el.closest('.item'); return a && db.items.find((x) => x.id === a.dataset.id); };
   document.addEventListener('click', (e) => {
@@ -713,6 +952,7 @@
     switch (act) {
       case 'add': editForm(null, /^\d{8}$/.test(qd) && /^[\d\s-]+$/.test(q) ? { no: qd } : null); break;
       case 'tools': toolsMenu(); break;
+      case 'cloudst': cloudBox(); break;
       case 'import': pickFile('.xlsx,.csv,.txt', importFile); break;
       case 'copyno': copyItem(it, 'no'); break;
       case 'copyname': copyItem(it, 'name'); break;
@@ -765,9 +1005,10 @@
     if (DESKTOP) document.documentElement.classList.add('desktop');
     await load();
     render();
+    Cloud.start();
     if (!/Mobi|Android|iPhone/i.test(navigator.userAgent)) $('#q').focus();
     if (!DESKTOP && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-    window.__taxid = { get db() { return db; }, flush, lookup, searchName, rowsToItems, mergeItems, importRows: (rows) => { const r = mergeItems(rowsToItems(rows).items); save(); renderList(); return r; }, exportXlsx, exportRows, editForm, VERSION, ready: true };
+    window.__taxid = { get db() { return db; }, flush, lookup, searchName, rowsToItems, mergeItems, importRows: (rows) => { const r = mergeItems(rowsToItems(rows).items); save(); renderList(); return r; }, exportXlsx, exportRows, editForm, Cloud, connectCloud, live, VERSION, ready: true };
   }
   start();
 })();
