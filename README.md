@@ -1,0 +1,28 @@
+# 統編紀錄系統
+
+記錄公司統一編號與發票抬頭。網頁版（PWA，可加到手機主畫面）和 Windows 桌面版（exe）共用同一套畫面。
+
+## 功能
+- 輸入統編即時檢查碼驗證（財政部 112 年新規則：可被 5 整除）
+- 輸入正確統編自動帶入公司名稱、負責人、地址、登記狀態（歇業／解散會標紅）
+- 搜尋統編、名稱、電話、聯絡人、地址、備註；Enter 直接複製第一筆統編
+- 紀錄裡沒有的公司 → 一鍵「到經濟部資料搜尋」，找到後直接加入
+- 點統編或名稱就複製；記錄使用次數，依最近使用／最常使用排序；★ 常用置頂
+- 分類標籤篩選、大字顯示（給客人或同事看）
+- 匯出 Excel（統編保留開頭 0）、匯入 Excel／CSV（自動辨識欄位、補回被 Excel 吃掉的 0、Big5 CSV 也可）
+- 批次更新公司資料、JSON 完整備份／還原
+
+## 資料位置
+- 網頁版：該裝置瀏覽器的 localStorage（換手機前請先備份）
+- 桌面版：`%APPDATA%\TaxIdRecord\data.json`，每天自動備份到 `backups\`（保留 30 份）
+
+## 公司資料來源
+- 主要：g0v 公司資料 API（company.g0v.ronny.tw，資料來自經濟部商工登記公示資料）
+- 桌面版備援：經濟部商工登記 API（data.gcis.nat.gov.tw）
+
+## 開發
+- 網頁：`cd web && python -m http.server 8803` → http://127.0.0.1:8803/
+- 桌面：`python desktop/main.py`
+- 打包：`python build.py` → `dist\統編紀錄系統.exe`
+- 自我測試：設定 `TAXID_DATA=<資料夾>`、`TAXID_SELFTEST=<結果.json>`、`TAXID_EXPORT_DIR=<資料夾>` 後執行 exe
+- 修改 web/ 後：index.html 與 sw.js 的 `?v=` 和 CACHE 版本要一起加 1，再重新打包
