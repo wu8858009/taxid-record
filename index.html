@@ -11,20 +11,22 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="styles.css?v=1">
+<link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
 <header class="top">
   <div class="brand"><img src="icons/icon-192.png" alt=""><div class="bt"><b>統編紀錄系統</b><small id="count"></small></div></div>
   <div class="hact">
+    <button id="cloudst" class="cloudst" data-act="cloudst" hidden></button>
     <button class="btn ghost" data-act="tools" title="匯出 Excel、匯入、備份、批次更新">☰ 工具</button>
     <button class="btn primary" data-act="add" title="新增（Alt+N）">＋ 新增</button>
   </div>
 </header>
 <main id="app"><p class="empty">載入中…</p></main>
 <div id="toast" class="toast" hidden></div>
-<script src="taxid.js?v=1"></script>
-<script src="xlsx.js?v=1"></script>
-<script src="app.js?v=1"></script>
+<script src="config.js?v=2"></script>
+<script src="taxid.js?v=2"></script>
+<script src="xlsx.js?v=2"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

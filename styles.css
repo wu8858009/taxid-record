@@ -201,3 +201,11 @@ main { max-width: 1100px; margin: 0 auto; padding: 14px max(16px, env(safe-area-
 @media (min-width: 900px) {
   .list { grid-template-columns: 1fr 1fr; }
 }
+
+/* 雲端同步狀態 */
+.cloudst { border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .12); color: #fff; border-radius: 999px; padding: 5px 12px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.cloudst.bad { background: #b42318; border-color: #b42318; }
+.cst { font-weight: 600; margin-bottom: 8px; }
+.cst.ok { color: var(--ok); }
+.cst.bad { color: var(--bad); }
+@media (max-width: 640px) { .cloudst { padding: 5px 9px; } .hact { gap: 6px; } }
