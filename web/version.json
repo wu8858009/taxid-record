@@ -1,3 +1,8 @@
 {
-  "version": "1.4.0"
+  "version": "1.4.0",
+  "notes": "加入自動更新：網頁版自動重新載入、exe 自動下載新版並重新啟動",
+  "date": "2026-11-27",
+  "exe": "https://github.com/wu8858009/taxid-record/releases/download/v1.4.0/TaxIdRecord-1.4.0.exe",
+  "sha256": "6684ac4a56f733eacce43d7cee008b573bf7dc72a71b438e90a543ab85103291",
+  "size": 20879987
 }
