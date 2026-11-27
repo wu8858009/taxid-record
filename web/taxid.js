@@ -67,7 +67,57 @@
     return !!s && !/核准設立|營業中|核准登記|設立/.test(s.replace(/撤銷設立|廢止設立/g, ''));
   }
 
-  const api = { clean, valid, status, fromG0v, fromGcis, badStatus };
+  /* ---------- 重複／相似資料 ---------- */
+  const SUFFIX = /(股份有限公司|有限公司|無限公司|兩合公司|分公司|公司|企業社|工作室|商行|商號|實業社|事務所)/g;
+  /** 名稱比對用：去掉公司型態、括號內容、標點空白，臺→台，全形英數→半形，英文小寫 */
+  function normName(s) {
+    return String(s || '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/臺/g, '台')
+      .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, '').replace(SUFFIX, '').replace(/[\s\-_.,，、。·・'"「」]/g, '').toLowerCase();
+  }
+  const digits = (s) => String(s || '').replace(/\D/g, '');
+  const normAddr = (s) => String(s || '').replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/臺/g, '台').replace(/[\s,，、()（）]/g, '');
+  /** short 的字依序出現在 long 裡（簡稱：台積電 ⊂ 台灣積體電路製造），且第一個字相同 */
+  function isAbbr(short, long) {
+    if (short.length < 3 || short.length >= long.length || short[0] !== long[0]) return false;
+    let i = 0;
+    for (const ch of long) if (ch === short[i]) i++;
+    return i === short.length;
+  }
+  /** 兩個統編只差一碼或相鄰兩碼對調（常見打錯） */
+  function noTypo(a, b) {
+    if (a.length !== 8 || b.length !== 8 || a === b) return false;
+    const d = [];
+    for (let i = 0; i < 8; i++) if (a[i] !== b[i]) d.push(i);
+    return d.length === 1 || (d.length === 2 && d[1] === d[0] + 1 && a[d[0]] === b[d[1]] && a[d[1]] === b[d[0]]);
+  }
+  /** 找出可能重複的兩兩組合 → [{ a, b, why: [...] }]（a、b 是傳入的物件） */
+  function findDups(items, ignore) {
+    const out = [], ig = new Set(ignore || []);
+    const pre = items.map((it) => ({ it, n: normName(it.name), t: digits(it.tel), ad: normAddr(it.addr) }));
+    for (let i = 0; i < pre.length; i++) {
+      for (let j = i + 1; j < pre.length; j++) {
+        const A = pre[i], B = pre[j], why = [];
+        if (A.n.length >= 2 && A.n === B.n) why.push('名稱相同');
+        else if (A.n && B.n) {
+          const [s, l] = A.n.length <= B.n.length ? [A.n, B.n] : [B.n, A.n];
+          if (s.length >= 3 && l.includes(s)) why.push('名稱相似');
+          else if (isAbbr(s, l)) why.push('可能是簡稱');
+        }
+        if (noTypo(A.it.no, B.it.no) && (!valid(A.it.no) || !valid(B.it.no))) why.push('統編疑似打錯');
+        if (A.t.length >= 8 && A.t === B.t) why.push('電話相同');
+        if (A.ad.length >= 8 && A.ad === B.ad) why.push('地址相同');
+        if (!why.length) continue;
+        // 只有地址或電話相同（例如同棟大樓、總機）不算，除非名稱也有關係或統編疑似打錯
+        if (why.every((w) => w === '電話相同' || w === '地址相同') && why.length < 2) continue;
+        const key = [A.it.no, B.it.no].sort().join('|');
+        if (ig.has(key)) continue;
+        out.push({ a: A.it, b: B.it, why, key });
+      }
+    }
+    return out;
+  }
+
+  const api = { clean, valid, status, fromG0v, fromGcis, badStatus, normName, findDups, noTypo, isAbbr };
   root.TaxId = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

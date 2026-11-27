@@ -1,7 +1,7 @@
 /* 統編紀錄系統 — 網頁版與桌面版共用（桌面版網址帶 ?desktop=1，資料改存 %APPDATA%\TaxIdRecord） */
 (function () {
   'use strict';
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const T = window.TaxId;
   const LS_KEY = 'taxid.db';
   const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -17,7 +17,7 @@
   let db = blank();
   const view = { q: '', tag: '', sort: localGet('taxid.sort') || 'recent', online: null };
 
-  function blank() { return { app: 'TaxIdRecord', v: 1, items: [], cloud: null }; }
+  function blank() { return { app: 'TaxIdRecord', v: 1, items: [], cloud: null, dupIgnore: [] }; }
   function localGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function localSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 私密模式 */ } }
 
@@ -36,6 +36,7 @@
   function normalize(d) {
     const out = blank();
     out.items = (Array.isArray(d && d.items) ? d.items : []).filter((x) => x && x.no).map(fix);
+    out.dupIgnore = Array.isArray(d && d.dupIgnore) ? d.dupIgnore.filter((k) => typeof k === 'string') : [];
     const c = d && d.cloud;
     if (c && c.url && c.pw) out.cloud = { url: String(c.url), pw: String(c.pw), rev: +c.rev || 0, pushedAt: +c.pushedAt || 0, on: c.on !== false, lastOk: +c.lastOk || 0, sheet: c.sheet || '' };
     return out;
@@ -53,6 +54,7 @@
     it.checkedAt = +x.checkedAt || 0;
     it.deleted = !!x.deleted; // 刪除只做標記，雲端同步時其他裝置才會知道
     it.ut = +x.ut || 0; // 使用次數最後變動時間（同步用）
+    it.regName = String(x.regName || ''); // 經濟部登記名稱（每週檢查用來比對改名）
     return it;
   }
   const live = () => db.items.filter((x) => !x.deleted);
@@ -207,6 +209,7 @@
     rows: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 9.5v10"/>',
     copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 00-1.5-1.5H6A1.5 1.5 0 004.5 6v8A1.5 1.5 0 006 15.5h2.5"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    dup: '<rect x="3.5" y="3.5" width="11" height="11" rx="2"/><rect x="9.5" y="9.5" width="11" height="11" rx="2"/>',
     zoom: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/>',
   };
   const ico = (k, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
@@ -250,7 +253,7 @@
 
   function renderNav() {
     const tags = allTags(), L = live(), total = L.length;
-    const stars = L.filter((x) => x.star).length, care = L.filter(needsCare).length;
+    const stars = L.filter((x) => x.star).length, care = L.filter(needsCare).length, dups = dupCount();
     if (view.tag && !['★', '⚠'].includes(view.tag) && !tags.some(([t]) => t === view.tag)) view.tag = '';
     if (view.tag === '⚠' && !care) view.tag = '';
     const item = (tag, icon, label, n, cls = '') => `<button class="nv ${cls} ${view.tag === tag ? 'on' : ''}" data-tag="${esc(tag)}">${ico(icon)}<span>${esc(label)}</span><i>${n}</i></button>`;
@@ -260,12 +263,14 @@
         ${item('', 'all', '全部統編', total)}
         ${item('★', 'star', '常用', stars, 'gold')}
         ${care ? item('⚠', 'warn', '需注意', care, 'red') : ''}
+        ${dups ? `<button class="nv amber" data-act="dups">${ico('dup')}<span>可能重複</span><i>${dups}</i></button>` : ''}
         ${tags.length ? `<div class="nsec">分類</div>${tags.map(([t, n]) => item(t, 'tag', t, n)).join('')}` : ''}`;
     }
     $('#chips').innerHTML = [
       `<button class="chip ${view.tag ? '' : 'on'}" data-tag="">全部 <i>${total}</i></button>`,
       stars ? `<button class="chip star ${view.tag === '★' ? 'on' : ''}" data-tag="★">★ 常用 <i>${stars}</i></button>` : '',
       care ? `<button class="chip care ${view.tag === '⚠' ? 'on' : ''}" data-tag="⚠">⚠ 需注意 <i>${care}</i></button>` : '',
+      dups ? `<button class="chip care" data-act="dups">🧩 可能重複 <i>${dups}</i></button>` : '',
       ...tags.map(([t, n]) => `<button class="chip ${view.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)} <i>${n}</i></button>`),
     ].join('');
     const used30 = L.filter((x) => x.lastUsed > now() - 30 * DAY).length;
@@ -482,6 +487,7 @@
           }
         }
         f.status.value = r.status || '';
+        f.dataset.reg = r.name || '';
         $('#f-status', m).innerHTML = r.status ? `登記狀態：<span class="${T.badStatus(r.status) ? 'bad-t' : ''}">${esc(r.status)}</span>（${esc(r.kind)}）` : '';
         f.dataset.checked = '1';
         toast(changed.length ? `已帶入：${r.name}` : '資料已是最新', 'ok');
@@ -531,28 +537,54 @@
         contact: f.contact.value.trim(), email: f.email.value.trim(), tags: toTags(f.tags.value), note: f.note.value.trim(),
         star: f.star.checked, status: f.status.value, updatedAt: now(),
       });
-      if (f.dataset.checked) rec.checkedAt = now();
+      if (f.dataset.checked) { rec.checkedAt = now(); rec.regName = f.dataset.reg || rec.regName; }
       save(); closeModal(); renderList();
       toast(it ? '已儲存' : `已新增 ${no} ${rec.name}`, 'ok');
     });
     setTimeout(() => (isNew && !d.no ? noEl : f.name).focus(), 30);
   }
 
+  /** 統編的條碼（Code 128）或 QR Code，SVG 字串 */
+  function codeSvg(no, kind) {
+    if (kind === 'qr') {
+      const q = qrcode(0, 'M');
+      q.addData(no); q.make();
+      return q.createSvgTag({ cellSize: 8, margin: 2, alt: 'QR Code ' + no });
+    }
+    return Barcode.svg(no, { module: 3, h: 96 });
+  }
   function bigView(it) {
     const groups = it.no.replace(/(\d{4})(\d{4})/, '$1 $2');
+    let kind = localGet('taxid.code') || 'bar';
     const m = modal(`
       <div class="bigv">
         <div class="lbl">統一編號</div>
         <div class="bno mono">${esc(groups)}</div>
         <div class="bname">${esc(it.name || '')}</div>
         ${it.addr ? `<div class="baddr">${esc(it.addr)}</div>` : ''}
+        <div class="codebox">
+          <div class="seg" role="group" aria-label="條碼種類">
+            <button data-kind="bar">條碼</button><button data-kind="qr">QR Code</button><button data-kind="none">不顯示</button>
+          </div>
+          <div id="bcode" class="bcode"></div>
+          <div class="muted small" id="bcap"></div>
+        </div>
         <div class="foot center">
           <button class="btn primary" data-act="bcopyno">複製統編</button>
           ${it.name ? '<button class="btn" data-act="bcopyname">複製抬頭</button>' : ''}
           <button class="btn" data-act="bclose">關閉（Esc）</button>
         </div>
       </div>`, 'big');
+    const draw = () => {
+      m.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === kind));
+      $('#bcode', m).innerHTML = kind === 'none' ? '' : codeSvg(it.no, kind);
+      $('#bcode', m).hidden = kind === 'none';
+      $('#bcap', m).textContent = kind === 'bar' ? 'Code 128 條碼：收銀機掃描槍可直接讀取' : kind === 'qr' ? '手機相機或掃描槍可讀取' : '';
+    };
+    draw();
     m.addEventListener('click', (e) => {
+      const k = e.target.closest('[data-kind]');
+      if (k) { kind = k.dataset.kind; localSet('taxid.code', kind); draw(); return; }
       const a = e.target.closest('[data-act]');
       if (!a) return;
       if (a.dataset.act === 'bcopyno') copyItem(it, 'no');
@@ -569,6 +601,8 @@
         <button class="trow" data-act="cloud"><b>☁ Google 雲端同步</b><span>${Cloud.on() ? `已連線：資料存在 Google 試算表，各裝置自動同步（${esc(Cloud.label())}）` : '把資料存到你的 Google 試算表，電腦、手機自動同步'}</span></button>
         <button class="trow" data-act="xlsx"><b>📊 匯出 Excel</b><span>所有統編存成 .xlsx（統編保留開頭的 0）</span></button>
         <button class="trow" data-act="import"><b>📥 匯入 Excel / CSV</b><span>自動找出「統編、名稱、地址、電話…」欄位；重複的統編只補空白欄位</span></button>
+        <button class="trow" data-act="weekly"><b>🗓 每週自動檢查歇業</b><span>${Cloud.on() ? '雲端每週一早上查詢所有統編，有公司歇業、解散或改名就寄 Email 通知你' : '需要先連線 Google 雲端同步'}</span></button>
+        <button class="trow" data-act="dups"><b>🧩 重複資料檢查</b><span>${(() => { const n = T.findDups(live(), db.dupIgnore).length; return n ? `找到 <b class="bad-t">${n}</b> 組可能重複（名稱、簡稱、統編打錯、同電話地址），可一鍵合併` : '目前沒有發現重複的資料'; })()}</span></button>
         <button class="trow" data-act="refresh"><b>🔄 批次更新公司資料</b><span>向經濟部資料查詢所有統編，補齊空白的名稱／地址並更新登記狀態（歇業會標紅）</span></button>
         <button class="trow" data-act="backup"><b>💾 完整備份（JSON）</b><span>含使用次數、常用標記，可在別台電腦還原</span></button>
         <button class="trow" data-act="restore"><b>♻️ 從備份還原</b><span>選擇先前的 .json 備份檔</span></button>
@@ -585,6 +619,8 @@
       if (act === 'xlsx') exportXlsx();
       if (act === 'import') pickFile('.xlsx,.csv,.txt', importFile);
       if (act === 'refresh') refreshAll();
+      if (act === 'dups') dupBox();
+      if (act === 'weekly') weeklyBox();
       if (act === 'backup') download(new TextEncoder().encode(JSON.stringify({ ...db, cloud: undefined, items: live() }, null, 1)), `統編紀錄備份_${ymd()}.json`, 'application/json');
       if (act === 'cloud') cloudBox();
       if (act === 'restore') pickFile('.json', restore);
@@ -757,6 +793,64 @@
     } catch (e) { toast('還原失敗：' + e.message, 'err'); }
   }
 
+  /* ---------- 重複資料檢查與合併 ---------- */
+  let dupMemo = { k: '', n: 0 };
+  const dupCount = () => { // 資料沒變就不重算（名單大時 O(n²)）
+    const k = db.items.length + '|' + db.items.reduce((m, x) => Math.max(m, x.updatedAt), 0) + '|' + db.dupIgnore.length;
+    if (dupMemo.k !== k) dupMemo = { k, n: T.findDups(live(), db.dupIgnore).length };
+    return dupMemo.n;
+  };
+  /** 把 drop 合併進 keep：keep 空白的欄位用 drop 補、分類合併、使用次數相加；drop 標記刪除 */
+  function mergeInto(keep, drop) {
+    const t = now();
+    for (const k of ['name', 'boss', 'addr', 'tel', 'contact', 'email']) if (!keep[k] && drop[k]) keep[k] = drop[k];
+    if (drop.note && drop.note !== keep.note) keep.note = keep.note ? `${keep.note}\n${drop.note}` : drop.note;
+    if (drop.tel && keep.tel && T.clean(drop.tel) !== T.clean(keep.tel) && !keep.note.includes(drop.tel)) keep.note = `${keep.note ? keep.note + '\n' : ''}另一支電話：${drop.tel}`;
+    keep.tags = toTags([...keep.tags, ...drop.tags]);
+    keep.star = keep.star || drop.star;
+    keep.uses += drop.uses; keep.lastUsed = Math.max(keep.lastUsed, drop.lastUsed);
+    if (!keep.status && drop.status) { keep.status = drop.status; keep.checkedAt = drop.checkedAt; }
+    keep.updatedAt = t; keep.ut = t;
+    drop.deleted = true; drop.updatedAt = t;
+  }
+  function dupBox() {
+    const m = modal('<div class="tools dupbox"><h2>🧩 重複資料檢查</h2><div id="duplist"></div><div class="foot"><span class="muted small" id="dupnote"></span><span class="sp"></span><button class="btn" data-d="close">關閉</button></div></div>');
+    m.querySelector('.sheet').classList.add('wide');
+    const card = (it, side) => `<div class="dside">
+        <div class="dno ${T.valid(it.no) ? '' : 'bad-t'}">${esc(it.no)}${T.valid(it.no) ? '' : ' <span class="badge warn">檢查碼不符</span>'}</div>
+        <div class="dnm">${esc(it.name || '（未填名稱）')}</div>
+        <div class="dmeta">${[it.boss && '負責人 ' + esc(it.boss), it.tel && '☎ ' + esc(it.tel), it.addr && esc(it.addr)].filter(Boolean).join('<br>') || '<span class="mute">沒有其他資料</span>'}</div>
+        <div class="dmeta">${statusBadge(it)} ${it.uses ? `用過 ${it.uses} 次` : '尚未使用'}</div>
+        <button class="btn sm primary" data-d="keep" data-side="${side}">保留這筆，合併另一筆</button>
+      </div>`;
+    const draw = () => {
+      const list = T.findDups(live(), db.dupIgnore);
+      $('#dupnote', m).textContent = db.dupIgnore.length ? `已略過 ${db.dupIgnore.length} 組「不是重複」` : '';
+      if (!list.length) { $('#duplist', m).innerHTML = '<div class="empty small">✓ 沒有發現可能重複的資料</div>'; return; }
+      $('#duplist', m).innerHTML = `<p class="muted small">共 ${list.length} 組。合併時會保留你選的那筆，另一筆空白欄位的資料、分類、使用次數會併進來，然後刪除另一筆。</p>`
+        + list.map((d, i) => `<div class="dpair" data-i="${i}">
+          <div class="dwhy">${d.why.map((w) => `<span class="badge ${w.includes('打錯') ? 'warn' : ''}">${esc(w)}</span>`).join(' ')}<span class="sp"></span><button class="btn sm" data-d="ignore">不是重複</button></div>
+          <div class="dcols">${card(d.a, 'a')}<div class="dvs">⇄</div>${card(d.b, 'b')}</div>
+        </div>`).join('');
+      m._list = list;
+    };
+    draw();
+    m.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-d]');
+      if (!b) return;
+      if (b.dataset.d === 'close') return closeModal();
+      const d = m._list[+b.closest('.dpair').dataset.i];
+      if (b.dataset.d === 'ignore') { db.dupIgnore.push(d.key); save(); draw(); renderList(); return; }
+      if (b.dataset.d === 'keep') {
+        const [keep, drop] = b.dataset.side === 'a' ? [d.a, d.b] : [d.b, d.a];
+        if (!confirm(`保留「${keep.no} ${keep.name}」\n合併並刪除「${drop.no} ${drop.name}」？`)) return;
+        mergeInto(keep, drop);
+        save(); renderList(); draw();
+        toast(`已合併到 ${keep.no} ${keep.name}`, 'ok');
+      }
+    });
+  }
+
   let refreshing = false;
   async function refreshAll() {
     if (refreshing) return;
@@ -779,6 +873,7 @@
           if (r.status && r.status !== it.status) ch = true;
           if (ch) it.updatedAt = now();
           it.status = r.status || it.status;
+          it.regName = r.name || it.regName;
           it.checkedAt = now();
           if (T.badStatus(it.status)) bad++;
         } else miss++;
@@ -826,22 +921,31 @@
     },
     wire(it) {
       return { no: it.no, name: it.name, boss: it.boss, addr: it.addr, tel: it.tel, contact: it.contact, email: it.email, tags: it.tags, note: it.note,
-        star: it.star, status: it.status, uses: it.uses, lastUsed: it.lastUsed, deleted: it.deleted, createdAt: it.createdAt, at: it.updatedAt };
+        star: it.star, status: it.status, uses: it.uses, lastUsed: it.lastUsed, deleted: it.deleted, createdAt: it.createdAt, at: it.updatedAt,
+        st: it.checkedAt, regName: it.regName };
     },
     changes(since) { return db.items.filter((it) => it.updatedAt > since || it.ut > since).map((it) => this.wire(it)); },
     pending() { return db.cloud ? this.changes(db.cloud.pushedAt).length : 0; },
     merge(rows) {
       let ch = false;
+      this.newlyBad = [];
       for (const x of rows || []) {
         if (!x || !/^\d{8}$/.test(x.no)) continue;
         // 同一個統編在本機若有兩筆（刪除標記 + 新的），以沒刪除的為準
         const l = db.items.find((i) => i.no === x.no && !i.deleted) || db.items.find((i) => i.no === x.no);
-        if (!l) { db.items.push(fix({ ...x, updatedAt: x.at })); ch = true; continue; }
+        if (!l) { db.items.push(fix({ ...x, updatedAt: x.at, checkedAt: +x.st || 0 })); ch = true; continue; }
         const uses = Math.max(l.uses, +x.uses || 0), lastUsed = Math.max(l.lastUsed, +x.lastUsed || 0);
+        // 登記狀態以檢查時間較新的為準（雲端每週檢查不動「更新時間」）
+        const st = +x.st || 0, wasBad = T.badStatus(l.status);
+        const stat = st > l.checkedAt ? { status: String(x.status || ''), checkedAt: st, regName: x.regName || l.regName } : { status: l.status, checkedAt: l.checkedAt, regName: l.regName };
         if ((+x.at || 0) > l.updatedAt) {
-          Object.assign(l, fix({ ...x, id: l.id, updatedAt: x.at, uses, lastUsed, ut: l.ut, checkedAt: l.checkedAt, createdAt: x.createdAt || l.createdAt }));
+          Object.assign(l, fix({ ...x, id: l.id, updatedAt: x.at, uses, lastUsed, ut: l.ut, createdAt: x.createdAt || l.createdAt }), stat);
           ch = true;
-        } else if (uses !== l.uses || lastUsed !== l.lastUsed) { l.uses = uses; l.lastUsed = lastUsed; ch = true; }
+        } else {
+          if (uses !== l.uses || lastUsed !== l.lastUsed) { l.uses = uses; l.lastUsed = lastUsed; ch = true; }
+          if (st > l.checkedAt) { Object.assign(l, stat); ch = true; }
+        }
+        if (!l.deleted && !wasBad && T.badStatus(l.status)) this.newlyBad.push(l);
       }
       // 清掉多餘的刪除標記（同統編已有有效的一筆）
       const liveNos = new Set(live().map((i) => i.no));
@@ -860,8 +964,13 @@
         const t0 = now() - 1;
         const r = await this.req({ a: 'sync', since: c.rev, items: this.changes(c.pushedAt) });
         if (db.cloud !== c || !this.on()) return false;
+        const full = !c.rev;
         const changed = this.merge(r.items);
         c.rev = r.rev; c.pushedAt = t0; c.lastOk = now();
+        if (!full && this.newlyBad.length) {
+          const n = this.newlyBad;
+          setTimeout(() => toast(`⚠ ${n.length === 1 ? `「${n[0].name || n[0].no}」` : n.length + ' 家公司'}登記狀態變為${n[0].status}，開發票前請確認`, 'err'), 400);
+        }
         if (r.sheet) c.sheet = r.sheet;
         await flush();
         this.err = ''; this.show('ok');
@@ -958,6 +1067,7 @@
         <div class="foot">
           <button class="btn primary" data-c="now">立即同步</button>
           <button class="btn" data-c="sheet">開啟 Google 試算表</button>
+          <button class="btn" data-c="weekly">🗓 每週檢查</button>
           <button class="btn" data-c="pw">修改密碼</button>
           <span class="sp"></span>
           <button class="btn danger" data-c="off">中斷連線</button>
@@ -979,6 +1089,7 @@
       const k = b.dataset.c;
       if (k === 'close') return closeModal();
       if (k === 'sheet') return openSheet();
+      if (k === 'weekly') return weeklyBox();
       if (k === 'now') {
         b.disabled = true;
         const ok = await Cloud.sync();
@@ -1018,6 +1129,61 @@
     }
   }
 
+  /* ---------- 每週自動檢查歇業（雲端 Apps Script 觸發器，見 cloud/Code.gs runCheck_） ---------- */
+  function checkSummary(l) {
+    if (!l) return '<span class="mute">還沒有檢查過</span>';
+    const when = new Date(l.at).toLocaleString('zh-TW', { hour12: false });
+    const label = { status: '狀態', name: '改名', gone: '查無資料' };
+    return `<div>${esc(when)}${l.manual ? '（手動）' : '（自動）'}　檢查 <b>${l.checked}</b> 筆${l.failed ? `，<span class="bad-t">${l.failed} 筆失敗</span>` : ''}${l.partial ? '（未完成，下次繼續）' : ''}${l.bad ? `，<span class="bad-t">${l.bad} 筆非核准設立</span>` : ''}</div>`
+      + (l.changes && l.changes.length ? `<ul class="chg">${l.changes.slice(0, 20).map((c) => `<li><b class="mono">${esc(c.no)}</b> ${esc(c.name)}　<span class="badge ${c.kind === 'status' && T.badStatus(c.to) ? 'bad' : ''}">${label[c.kind]}</span> ${esc(c.from || '—')} → <b>${esc(c.to || '—')}</b></li>`).join('')}</ul>` : '<div class="mute">沒有變動</div>')
+      + (l.mailed ? `<div class="mute">已寄通知到 ${esc(l.mailed)}</div>` : l.mailErr ? `<div class="bad-t">寄信失敗：${esc(l.mailErr)}</div>` : '');
+  }
+  function weeklyBox() {
+    if (!Cloud.on()) { toast('請先在「工具 → Google 雲端同步」連線', 'err'); return cloudBox(); }
+    const m = modal(`<div class="tools ed weekly"><h2>🗓 每週自動檢查歇業</h2>
+      <p class="muted small">由 Google 雲端每週一早上 8 點自動查詢所有統編的經濟部登記狀態。有公司變成歇業、解散、撤銷，或登記名稱改變時，會寄 Email 通知，App 也會標成「需注意」。電腦不用開機。</p>
+      <div id="wk" class="wk"><div class="mute">讀取設定中…</div></div>
+      <div class="foot"><span class="sp"></span><button class="btn" data-w="close">關閉</button></div></div>`);
+    const box = $('#wk', m);
+    const show = (r) => {
+      box.innerHTML = `
+        <label class="switch"><input type="checkbox" id="wkon" ${r.on ? 'checked' : ''}><span class="sl"></span><b>${r.on ? '已開啟：每週一 08:00 自動檢查' : '目前關閉'}</b></label>
+        <div class="f"><label for="wkmail">通知 Email（空白＝寄給試算表擁有者${r.owner ? `：${esc(r.owner)}` : ''}）</label>
+          <div class="no-row"><input id="wkmail" type="email" value="${esc(r.email || '')}" placeholder="${esc(r.owner || 'name@example.com')}"><button class="btn" data-w="mail">儲存</button></div></div>
+        <div class="f"><label>上次檢查</label><div class="lastchk">${checkSummary(r.last)}</div></div>
+        <button class="btn primary" data-w="now">立即檢查一次</button>`;
+    };
+    const fail = (e) => {
+      const old = /未知的動作/.test(e.message);
+      box.innerHTML = `<div class="callout bad"><b>${old ? '雲端程式還是舊版' : esc(e.message)}</b><br>
+        ${old ? '需要先更新 Google 雲端的程式（Apps Script）。' : ''}請在 Apps Script 編輯器選擇 <b>setupWeekly</b> 執行一次，依畫面完成授權（連外查詢、寄信、排程），再回來重新打開這個視窗。</div>`;
+    };
+    Cloud.req({ a: 'weekly' }).then(show, fail);
+    m.addEventListener('change', async (e) => {
+      if (e.target.id !== 'wkon') return;
+      e.target.disabled = true;
+      try { show(await Cloud.req({ a: 'weekly', set: { on: e.target.checked } })); toast(e.target.checked ? '已開啟每週自動檢查' : '已關閉每週自動檢查', 'ok'); } catch (err) { fail(err); }
+    });
+    m.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-w]');
+      if (!b) return;
+      if (b.dataset.w === 'close') return closeModal();
+      if (b.dataset.w === 'mail') {
+        try { const r = await Cloud.req({ a: 'weekly', set: { email: $('#wkmail', m).value.trim() } }); show(r); toast('通知信箱已儲存', 'ok'); } catch (err) { toast(err.message, 'err'); }
+      }
+      if (b.dataset.w === 'now') {
+        b.disabled = true; b.textContent = `檢查中…（${live().length} 筆，約需 ${Math.max(5, Math.ceil(live().length / 25) * 2)} 秒）`;
+        try {
+          await Cloud.sync();
+          const r = await Cloud.req({ a: 'checknow' });
+          await Cloud.sync();
+          show(await Cloud.req({ a: 'weekly' }));
+          toast(r.changes.length ? `檢查完成：${r.changes.length} 筆有變動${r.mailed ? '，已寄通知' : ''}` : `檢查完成：${r.checked} 筆都沒有變動`, r.changes.length ? 'err' : 'ok');
+        } catch (err) { fail(err); }
+      }
+    });
+  }
+
   /* ---------- 事件 ---------- */
   const itemOf = (el) => { const a = el.closest('[data-id]'); return a && db.items.find((x) => x.id === a.dataset.id); };
   document.addEventListener('click', (e) => {
@@ -1031,6 +1197,7 @@
     switch (act) {
       case 'add': editForm(null, /^\d{8}$/.test(qd) && /^[\d\s-]+$/.test(q) ? { no: qd } : null); break;
       case 'tools': toolsMenu(); break;
+      case 'dups': dupBox(); break;
       case 'cloudst': cloudBox(); break;
       case 'sortrecent': view.sort = 'recent'; localSet('taxid.sort', 'recent'); $('#sort').value = 'recent'; view.tag = ''; renderList(); break;
       case 'import': pickFile('.xlsx,.csv,.txt', importFile); break;
