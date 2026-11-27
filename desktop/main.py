@@ -3,9 +3,12 @@ import base64
 import ctypes
 import datetime as dt
 import functools
+import hashlib
 import json
 import os
+import re
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -34,7 +37,168 @@ FILE_TYPES = {
 }
 GCIS = "https://data.gcis.nat.gov.tw/od/data/api/5F64D864-61CB-4D0D-8AD9-492047CC1EA6"
 
+# 自動更新：網頁版的 version.json 寫著最新版號與 exe 下載網址（GitHub Release）、SHA-256
+UPDATE_URL = os.environ.get("TAXID_UPDATE_URL") or "https://wu8858009.github.io/taxid-record/version.json"
+RELEASE_PREFIX = "https://github.com/wu8858009/taxid-record/releases/download/"
+UPDATE_DIR = DATA_DIR / "update"
+UPDATE_LOG = DATA_DIR / "update.log"
+UPDATE_TEST = bool(os.environ.get("TAXID_UPDATE_URL"))  # 測試用：允許本機網址、原始碼執行
+_update = {"ready": None}
+
 _window = None
+
+
+def _log(msg):
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if UPDATE_LOG.exists() and UPDATE_LOG.stat().st_size > 200_000:
+            UPDATE_LOG.write_text("", encoding="utf-8")
+        with UPDATE_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} [{os.getpid()}] {msg}\n")
+    except OSError:
+        pass
+
+
+def current_version():
+    try:
+        return str(json.loads((WEB_DIR / "version.json").read_text(encoding="utf-8"))["version"])
+    except Exception:  # noqa: BLE001
+        return "0"
+
+
+def _vt(v):
+    n = [int(x) for x in re.findall(r"\d+", str(v))][:4]
+    return tuple(n + [0] * (4 - len(n)))
+
+
+def _ssl_ctx():
+    ctx = ssl.create_default_context()
+    ctx.verify_flags &= ~getattr(ssl, "VERIFY_X509_STRICT", 0)
+    return ctx
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _check_update():
+    """查詢最新版；有新版就下載到 %APPDATA%\\TaxIdRecord\\update 並驗證 SHA-256，完成後通知畫面"""
+    if not getattr(sys, "frozen", False) and not UPDATE_TEST:
+        return  # 原始碼執行時不自動更新
+    req = urllib.request.Request(f"{UPDATE_URL}?t={int(time.time())}", headers={"User-Agent": "TaxIdRecord-Updater", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(req, timeout=15, context=_ssl_ctx()) as r:
+        info = json.loads(r.read().decode("utf-8"))
+    v, cur = str(info.get("version", "")), current_version()
+    if _vt(v) <= _vt(cur):
+        _log(f"檢查更新：已是最新版 v{cur}")
+        return
+    url, sha, size = str(info.get("exe") or ""), str(info.get("sha256") or "").lower(), int(info.get("size") or 0)
+    if not sha or not (url.startswith(RELEASE_PREFIX) or (UPDATE_TEST and url.startswith("http://127.0.0.1:"))):
+        _log(f"新版 v{v} 的下載資訊不完整或網址不在允許範圍，略過")
+        return
+    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+    dest = UPDATE_DIR / f"TaxIdRecord-{v}.exe"
+    if not (dest.exists() and _sha256(dest) == sha):
+        _log(f"下載新版 v{v}：{url}")
+        tmp = dest.with_suffix(".part")
+        h, got = hashlib.sha256(), 0
+        req = urllib.request.Request(url, headers={"User-Agent": "TaxIdRecord-Updater"})
+        with urllib.request.urlopen(req, timeout=60, context=_ssl_ctx()) as r, tmp.open("wb") as f:
+            for chunk in iter(lambda: r.read(1 << 16), b""):
+                f.write(chunk); h.update(chunk); got += len(chunk)
+        if h.hexdigest() != sha or (size and got != size):
+            tmp.unlink(missing_ok=True)
+            _log(f"新版 v{v} 驗證失敗（SHA-256 或大小不符），已刪除")
+            return
+        os.replace(tmp, dest)
+    for old in UPDATE_DIR.glob("TaxIdRecord-*.exe"):  # 清掉更舊的下載
+        if old != dest:
+            old.unlink(missing_ok=True)
+    _update["ready"] = {"version": v, "path": str(dest), "notes": str(info.get("notes") or "")}
+    _log(f"新版 v{v} 已下載並驗證，等待重新啟動")
+    _notify_update()
+
+
+def _notify_update():
+    u = _update["ready"]
+    if u and _window:
+        _window.evaluate_js(f"window.__taxidUpdate && window.__taxidUpdate({json.dumps(u['version'])}, {json.dumps(u['notes'])})")
+
+
+def _update_loop():
+    """啟動後 8 秒檢查一次，之後每 6 小時；已下載但使用者按「稍後」的話每 30 分鐘再提醒"""
+    _window.events.loaded.wait(60)
+    marker = UPDATE_DIR / "updated.json"
+    try:  # 剛更新完：顯示提示
+        m = json.loads(marker.read_text(encoding="utf-8"))
+        marker.unlink(missing_ok=True)
+        if m.get("to") == current_version():
+            _log(f"已更新：v{m.get('from')} → v{m.get('to')}")
+            time.sleep(1.5)
+            _window.evaluate_js(f"setTimeout(() => window.__taxid && document.querySelector('#toast') && (() => {{ const t = document.querySelector('#toast'); t.textContent = '✓ 已自動更新到 v{m.get('to')}'; t.className = 'toast ok'; t.hidden = false; setTimeout(() => t.hidden = true, 5000); }})(), 300)")
+    except (OSError, ValueError):
+        pass
+    time.sleep(float(os.environ.get("TAXID_UPDATE_DELAY", 8)))
+    while True:
+        if _update["ready"]:
+            _notify_update()
+            time.sleep(1800)
+            continue
+        try:
+            _check_update()
+        except Exception as e:  # noqa: BLE001 - 沒網路等，下次再試
+            _log(f"檢查更新失敗：{type(e).__name__}: {e}")
+        if not _update["ready"]:
+            time.sleep(float(os.environ.get("TAXID_UPDATE_EVERY", 6 * 3600)))
+
+
+def _ps_quote(s):
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def _apply_update():
+    """寫好資料後呼叫：交給 PowerShell 等本程式結束 → 備份舊 exe → 換成新版 → 重新啟動"""
+    u = _update["ready"]
+    if not u:
+        return "沒有可安裝的新版"
+    target = os.environ.get("TAXID_UPDATE_TARGET") or (sys.executable if getattr(sys, "frozen", False) else "")
+    if not target:
+        return "原始碼執行中，請改用打包好的 exe"
+    (UPDATE_DIR / "updated.json").write_text(json.dumps({"from": current_version(), "to": u["version"]}), encoding="utf-8")
+    script = f"""
+$src = {_ps_quote(u['path'])}; $dst = {_ps_quote(target)}; $log = {_ps_quote(UPDATE_LOG)}; $bak = {_ps_quote(UPDATE_DIR / 'previous.exe')}
+function L($m) {{ Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' [updater] ' + $m) -Encoding UTF8 }}
+$ok = $false
+for ($i = 0; $i -lt 120; $i++) {{
+  try {{
+    Copy-Item -LiteralPath $dst -Destination $bak -Force -ErrorAction SilentlyContinue
+    Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
+    $ok = $true; break
+  }} catch {{ Start-Sleep -Milliseconds 500 }}
+}}
+if ($ok) {{ L ('replaced ' + $dst); Start-Process -FilePath $dst -WorkingDirectory (Split-Path -LiteralPath $dst) }}
+else {{ L 'cannot overwrite, starting from update folder'; Start-Process -FilePath $src }}
+"""
+    enc = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc]
+    # PowerShell 需要主控台：用隱藏主控台（CREATE_NO_WINDOW），不能用 DETACHED_PROCESS（會直接結束）。
+    # 加 CREATE_BREAKAWAY_FROM_JOB，避免本程式結束時被一起關掉；不允許脫離時改用一般方式。
+    # PyInstaller onefile 會把自己的暫存資料夾等資訊放在環境變數；不清掉的話，新 exe 會以為自己是舊程式的子程序而卡住
+    env = {k: v for k, v in os.environ.items() if not (k.startswith("_PYI") or k.startswith("_MEI") or k == "_MEIPASS2")}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    io = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True, env=env)
+    base = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen(cmd, creationflags=base | 0x01000000, **io)
+    except OSError:
+        subprocess.Popen(cmd, creationflags=base, **io)
+    _log(f"開始更新到 v{u['version']}，關閉程式")
+    threading.Timer(0.4, _window.destroy).start()
+    return True
 
 
 class Api:
@@ -56,6 +220,16 @@ class Api:
             return True
         except Exception as e:  # noqa: BLE001 - 錯誤訊息回傳給網頁顯示
             return f"{type(e).__name__}: {e}"
+
+    def apply_update(self):
+        try:
+            return _apply_update()
+        except Exception as e:  # noqa: BLE001
+            _log(f"更新失敗：{e!r}")
+            return f"{type(e).__name__}: {e}"
+
+    def version(self):
+        return current_version()
 
     def data_path(self):
         return str(DATA_FILE)
@@ -222,10 +396,11 @@ def main():
     _window = webview.create_window(APP_TITLE, url, js_api=Api(), min_size=(400, 560), text_select=True, **_fit_screen())
     selftest = os.environ.get("TAXID_SELFTEST")
     kwargs = dict(private_mode=False, storage_path=str(DATA_DIR / "webview"), gui="edgechromium")
+    _log(f"啟動 v{current_version()}　{sys.executable if getattr(sys, 'frozen', False) else 'source'}")
     if selftest:
         webview.start(_selftest, (selftest,), **kwargs)
     else:
-        webview.start(**kwargs)
+        webview.start(lambda: threading.Thread(target=_update_loop, daemon=True).start(), **kwargs)
 
 
 if __name__ == "__main__":

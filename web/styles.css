@@ -404,3 +404,14 @@ main { width: 100%; max-width: 1480px; margin: 0 auto; padding: 22px 28px calc(4
 .chg li { margin: 3px 0; }
 .callout { border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.7; }
 .callout.bad { background: var(--bad-soft); color: var(--text); border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent); }
+
+/* 自動更新提示 */
+.upd {
+  position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 90; display: flex; align-items: center; gap: 12px;
+  background: var(--surface); border: 1px solid color-mix(in srgb, var(--pri) 45%, var(--line)); border-left: 4px solid var(--pri);
+  border-radius: 14px; padding: 12px 14px; box-shadow: var(--sh-3); max-width: min(520px, calc(100% - 32px)); animation: rise .2s ease-out;
+}
+.upd .ui { font-size: 22px; }
+.upd .ut { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.4; }
+.upd .ut small { color: var(--muted); font-size: 12.5px; }
+@media (max-width: 640px) { .upd { left: 12px; right: 12px; flex-wrap: wrap; } .upd .ut { flex-basis: calc(100% - 40px); } }

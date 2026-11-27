@@ -29,6 +29,12 @@
 - 主要：g0v 公司資料 API（company.g0v.ronny.tw，資料來自經濟部商工登記公示資料）
 - 桌面版備援：經濟部商工登記 API（data.gcis.nat.gov.tw）
 
+## 自動更新（v1.4）
+- 網頁版：每 15 分鐘與切回畫面時檢查 version.json，有新版就在沒有操作時自動重新載入
+- exe：啟動後與每 6 小時檢查一次，從 GitHub Release 下載新版並驗證 SHA-256，倒數 10 秒（操作中會等）後自動換檔並重新啟動；舊版備份在 `%APPDATA%\TaxIdRecord\update\previous.exe`，紀錄在 `update.log`
+- 發布新版：改 web/app.js 的 VERSION（index.html、sw.js 的 `?v=` 也加一）→ `python release.py "這次改了什麼"`
+- 測試：`TAXID_UPDATE_URL=http://127.0.0.1:埠/version.json`、`TAXID_UPDATE_DELAY=1`（允許本機網址）
+
 ## 開發
 - 網頁：`cd web && python -m http.server 8803` → http://127.0.0.1:8803/
 - 桌面：`python desktop/main.py`
