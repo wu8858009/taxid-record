@@ -1,7 +1,7 @@
 /* 統編紀錄系統 — 網頁版與桌面版共用（桌面版網址帶 ?desktop=1，資料改存 %APPDATA%\TaxIdRecord） */
 (function () {
   'use strict';
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const T = window.TaxId;
   const LS_KEY = 'taxid.db';
   const DESKTOP = new URLSearchParams(location.search).has('desktop');
@@ -178,7 +178,8 @@
   }
   function filtered() {
     const q = view.q.trim();
-    let list = live().filter((it) => matches(it, q) && (!view.tag || (view.tag === '★' ? it.star : it.tags.includes(view.tag))));
+    const inTag = (it) => !view.tag || (view.tag === '★' ? it.star : view.tag === '⚠' ? needsCare(it) : it.tags.includes(view.tag));
+    let list = live().filter((it) => matches(it, q) && inTag(it));
     const by = {
       recent: (a, b) => (b.lastUsed || b.createdAt) - (a.lastUsed || a.createdAt),
       uses: (a, b) => b.uses - a.uses || b.lastUsed - a.lastUsed,
@@ -195,24 +196,51 @@
   }
 
   /* ---------- 畫面 ---------- */
+  const ICON = {
+    all: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+    star: '<path d="M12 3.8l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z"/>',
+    warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+    tag: '<path d="M3.5 12.5V4.5h8l9 9-8 8z"/><circle cx="8" cy="9" r="1.4"/>',
+    clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    db: '<ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
+    grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+    rows: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 9.5v10"/>',
+    copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 00-1.5-1.5H6A1.5 1.5 0 004.5 6v8A1.5 1.5 0 006 15.5h2.5"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    zoom: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/>',
+  };
+  const ico = (k, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+  const needsCare = (it) => T.badStatus(it.status) || !T.valid(it.no);
+  const DAY = 86400000;
+  let listMode = localGet('taxid.mode') || (matchMedia('(min-width: 1000px)').matches ? 'table' : 'card');
+
   function render() {
     $('#app').innerHTML = `
+      <section id="kpis" class="kpis"></section>
       <section class="searchbar">
         <div class="sbox">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
-          <input id="q" type="search" placeholder="搜尋統編、公司名稱、電話…" title="Enter：複製第一筆的統編　Ctrl+F：回到搜尋框" autocomplete="off" enterkeyhint="search" value="${esc(view.q)}">
+          <input id="q" type="search" placeholder="搜尋統編、公司名稱、電話、聯絡人…" title="Enter：複製第一筆的統編　Ctrl+F：回到搜尋框" autocomplete="off" enterkeyhint="search" value="${esc(view.q)}">
+          <kbd class="khint">Enter 複製</kbd>
           <button class="x" data-act="clearq" title="清除" ${view.q ? '' : 'hidden'}>✕</button>
         </div>
         <div id="qhint" class="qhint"></div>
       </section>
       <section class="bar">
         <div id="chips" class="chips"></div>
-        <label class="sort">排序
-          <select id="sort">
-            <option value="recent">最近使用</option><option value="uses">最常使用</option>
-            <option value="name">名稱</option><option value="no">統編</option><option value="added">最新加入</option>
-          </select>
-        </label>
+        <div class="bar-r">
+          <span id="rcount" class="rcount"></span>
+          <div class="seg" role="group" aria-label="顯示方式">
+            <button data-mode="card" title="卡片檢視">${ico('grid')}<span>卡片</span></button>
+            <button data-mode="table" title="表格檢視">${ico('rows')}<span>表格</span></button>
+          </div>
+          <label class="sort"><span>排序</span>
+            <select id="sort">
+              <option value="recent">最近使用</option><option value="uses">最常使用</option>
+              <option value="name">名稱</option><option value="no">統編</option><option value="added">最新加入</option>
+            </select>
+          </label>
+        </div>
       </section>
       <section id="online" class="online" hidden></section>
       <section id="list" class="list"></section>`;
@@ -220,60 +248,108 @@
     renderList();
   }
 
-  function renderChips() {
-    const tags = allTags(), stars = live().filter((x) => x.star).length, total = live().length;
-    if (view.tag && view.tag !== '★' && !tags.some(([t]) => t === view.tag)) view.tag = '';
+  function renderNav() {
+    const tags = allTags(), L = live(), total = L.length;
+    const stars = L.filter((x) => x.star).length, care = L.filter(needsCare).length;
+    if (view.tag && !['★', '⚠'].includes(view.tag) && !tags.some(([t]) => t === view.tag)) view.tag = '';
+    if (view.tag === '⚠' && !care) view.tag = '';
+    const item = (tag, icon, label, n, cls = '') => `<button class="nv ${cls} ${view.tag === tag ? 'on' : ''}" data-tag="${esc(tag)}">${ico(icon)}<span>${esc(label)}</span><i>${n}</i></button>`;
+    const side = $('#sidenav');
+    if (side) {
+      side.innerHTML = `<div class="nsec">檢視</div>
+        ${item('', 'all', '全部統編', total)}
+        ${item('★', 'star', '常用', stars, 'gold')}
+        ${care ? item('⚠', 'warn', '需注意', care, 'red') : ''}
+        ${tags.length ? `<div class="nsec">分類</div>${tags.map(([t, n]) => item(t, 'tag', t, n)).join('')}` : ''}`;
+    }
     $('#chips').innerHTML = [
       `<button class="chip ${view.tag ? '' : 'on'}" data-tag="">全部 <i>${total}</i></button>`,
       stars ? `<button class="chip star ${view.tag === '★' ? 'on' : ''}" data-tag="★">★ 常用 <i>${stars}</i></button>` : '',
+      care ? `<button class="chip care ${view.tag === '⚠' ? 'on' : ''}" data-tag="⚠">⚠ 需注意 <i>${care}</i></button>` : '',
       ...tags.map(([t, n]) => `<button class="chip ${view.tag === t ? 'on' : ''}" data-tag="${esc(t)}">${esc(t)} <i>${n}</i></button>`),
     ].join('');
+    const used30 = L.filter((x) => x.lastUsed > now() - 30 * DAY).length;
+    const uses = L.reduce((s, x) => s + x.uses, 0);
+    const kpi = (tag, icon, label, v, sub, cls) => `<button class="kpi ${cls}" ${tag != null ? `data-tag="${esc(tag)}"` : 'data-act="sortrecent"'}>
+      <span class="ki">${ico(icon)}</span><span class="kt"><small>${label}</small><b>${v}</b><em>${sub}</em></span></button>`;
+    $('#kpis').innerHTML = total ? [
+      kpi('', 'db', '統編總數', total, `${tags.length} 個分類`, 'k1'),
+      kpi('★', 'star', '常用', stars, stars ? '永遠排在最前面' : '點 ☆ 設為常用', 'k2'),
+      kpi(null, 'clock', '近 30 天使用', used30, `累計複製 ${uses} 次`, 'k3'),
+      kpi(care ? '⚠' : '', 'warn', '需注意', care, care ? '歇業／撤銷或檢查碼不符' : '全部正常', care ? 'k4 alert' : 'k4'),
+    ].join('') : '';
+    document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === listMode));
+  }
+
+  function statusBadge(it) {
+    if (!T.valid(it.no)) return '<span class="badge warn" title="統編檢查碼不符，可能打錯">檢查碼不符</span>';
+    if (T.badStatus(it.status)) return `<span class="badge bad" title="經濟部登記狀態">${esc(it.status)}</span>`;
+    if (it.status) return `<span class="badge okb" title="經濟部登記狀態">${esc(it.status.replace('（財政部）', ''))}</span>`;
+    return '<span class="badge mute" title="尚未向經濟部資料查詢">未查詢</span>';
   }
 
   function renderList() {
     if (!$('#list')) return;
-    renderChips();
+    renderNav();
     const total = live().length;
-    $('#count').textContent = total ? `共 ${total} 筆` : '';
+    $('#count').textContent = total ? `共 ${total} 筆統編` : '尚無資料';
     const q = view.q.trim(), list = filtered();
     renderHint(q, list);
+    const scope = view.tag === '★' ? '常用' : view.tag === '⚠' ? '需注意' : view.tag;
+    $('#rcount').innerHTML = total ? `${scope ? `<b>${esc(scope)}</b>　` : ''}顯示 ${list.length} / ${total} 筆` : '';
+    const mode = matchMedia('(max-width: 640px)').matches ? 'card' : listMode; // 手機一律卡片
+    $('#list').className = 'list ' + (mode === 'table' ? 'as-table' : 'as-card');
     if (!total) {
       $('#list').innerHTML = `<div class="empty">
+        <div class="eico">${ico('db')}</div>
         <div class="big">還沒有任何統編紀錄</div>
-        <p>按「＋ 新增」輸入統編，系統會自動檢查號碼並從經濟部資料帶入公司名稱。<br>已經有 Excel 名單？用「匯入」一次加進來。</p>
+        <p>按「＋ 新增統編」輸入號碼，系統會自動檢查並從經濟部資料帶入公司名稱。<br>已經有 Excel 名單？用「匯入」一次加進來。</p>
         <div class="row"><button class="btn primary" data-act="add">＋ 新增第一筆</button><button class="btn" data-act="import">匯入 Excel / CSV</button></div>
       </div>`;
       return;
     }
     if (!list.length) {
-      $('#list').innerHTML = `<div class="empty small">找不到「${esc(q || view.tag)}」的紀錄</div>`;
+      $('#list').innerHTML = `<div class="empty small">找不到「${esc(q || scope)}」的紀錄</div>`;
       return;
     }
     const lq = q.toLowerCase(), qd = T.clean(q);
+    const noHtml = (it) => (qd && it.no.includes(qd) ? hl(it.no, qd) : fmtNo(it.no));
+    const nameHtml = (it) => (it.name ? hl(it.name, lq && q) : '<em>（未填公司名稱）</em>');
+    const starBtn = (it) => `<button class="star-btn ${it.star ? 'on' : ''}" data-act="star" title="${it.star ? '取消常用' : '設為常用（排在最前面）'}">${it.star ? '★' : '☆'}</button>`;
+    const acts = `<button class="ib" data-act="copyno" title="複製統編">${ico('copy')}</button>
+      <button class="ib" data-act="big" title="大字顯示（給客人或同事看）">${ico('zoom')}</button>
+      <button class="ib" data-act="edit" title="編輯">${ico('edit')}</button>`;
+    if (mode === 'table') {
+      $('#list').innerHTML = `<div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th class="c-star"></th><th>統一編號</th><th>公司名稱／發票抬頭</th><th class="c-hide">負責人</th><th>電話／聯絡人</th><th>分類</th><th>狀態</th><th class="r">使用</th><th class="c-act"></th></tr></thead>
+        <tbody>${list.map((it) => `<tr class="item ${it.star ? 'starred' : ''}" data-id="${it.id}">
+          <td class="c-star">${starBtn(it)}</td>
+          <td><button class="no" data-act="copyno" title="點一下複製統編">${noHtml(it)}</button></td>
+          <td class="c-name"><button class="nm" data-act="copyname" title="點一下複製抬頭">${nameHtml(it)}</button>${it.addr ? `<div class="addr">${hl(it.addr, q)}</div>` : ''}</td>
+          <td class="c-hide">${hl(it.boss, q) || '<span class="mute">—</span>'}</td>
+          <td>${it.tel || it.contact ? `${hl(it.tel, q)}${it.tel && it.contact ? '<br>' : ''}${it.contact ? `<span class="mute">${hl(it.contact, q)}</span>` : ''}` : '<span class="mute">—</span>'}</td>
+          <td>${it.tags.map((t) => `<span class="badge tag">${esc(t)}</span>`).join(' ') || '<span class="mute">—</span>'}</td>
+          <td>${statusBadge(it)}</td>
+          <td class="r used">${it.uses ? `<b>${it.uses}</b> 次<br><span class="mute">${ago(it.lastUsed)}</span>` : '<span class="mute">—</span>'}</td>
+          <td class="c-act"><div class="acts">${acts}</div></td>
+        </tr>`).join('')}</tbody></table></div>`;
+      return;
+    }
     $('#list').innerHTML = list.map((it) => {
-      const bad = T.badStatus(it.status), inval = !T.valid(it.no);
       const sub = [it.boss && `負責人 ${hl(it.boss, q)}`, it.tel && `☎ ${hl(it.tel, q)}`, it.contact && `聯絡人 ${hl(it.contact, q)}`].filter(Boolean).join('<span class="dot">·</span>');
-      return `<article class="item ${it.star ? 'starred' : ''}" data-id="${it.id}">
-        <button class="star-btn ${it.star ? 'on' : ''}" data-act="star" title="${it.star ? '取消常用' : '設為常用（排在最前面）'}">${it.star ? '★' : '☆'}</button>
-        <div class="main">
-          <div class="l1">
-            <button class="no" data-act="copyno" title="複製統編">${qd && it.no.includes(qd) ? hl(it.no, qd) : fmtNo(it.no)}<span class="cp">複製</span></button>
-            <button class="nm" data-act="copyname" title="複製抬頭">${it.name ? hl(it.name, lq && q) : '<em>（未填公司名稱）</em>'}<span class="cp">複製</span></button>
-          </div>
-          <div class="l2">
-            ${bad ? `<span class="badge bad" title="經濟部登記狀態">${esc(it.status)}</span>` : ''}
-            ${inval ? '<span class="badge warn" title="統編檢查碼不符">檢查碼不符</span>' : ''}
-            ${it.tags.map((t) => `<span class="badge tag">${esc(t)}</span>`).join('')}
-            ${sub ? `<span class="sub">${sub}</span>` : ''}
-          </div>
-          ${it.addr || it.note ? `<div class="l3">${it.addr ? `<span>📍 ${hl(it.addr, q)}</span>` : ''}${it.note ? `<span class="note">📝 ${hl(it.note, q)}</span>` : ''}</div>` : ''}
+      return `<article class="item card ${it.star ? 'starred' : ''} ${needsCare(it) ? 'care' : ''}" data-id="${it.id}">
+        <div class="ch">
+          ${starBtn(it)}
+          <button class="no" data-act="copyno" title="點一下複製統編">${noHtml(it)}</button>
+          <span class="sp"></span>${statusBadge(it)}
         </div>
-        <div class="side">
-          <span class="used" title="複製次數／最近使用">${it.uses ? `用過 ${it.uses} 次<br>${ago(it.lastUsed)}` : '尚未使用'}</span>
-          <div class="acts">
-            <button class="ib" data-act="big" title="大字顯示（給客人或同事看）">🔍</button>
-            <button class="ib" data-act="edit" title="編輯">✎</button>
-          </div>
+        <button class="nm" data-act="copyname" title="點一下複製抬頭">${nameHtml(it)}</button>
+        ${sub ? `<div class="sub">${sub}</div>` : ''}
+        ${it.addr || it.note ? `<div class="l3">${it.addr ? `<span>📍 ${hl(it.addr, q)}</span>` : ''}${it.note ? `<span class="note">📝 ${hl(it.note, q)}</span>` : ''}</div>` : ''}
+        <div class="cf">
+          <div class="tags">${it.tags.map((t) => `<span class="badge tag">${esc(t)}</span>`).join('')}</div>
+          <span class="used" title="複製次數／最近使用">${it.uses ? `用過 ${it.uses} 次 · ${ago(it.lastUsed)}` : '尚未使用'}</span>
+          <div class="acts">${acts}</div>
         </div>
       </article>`;
     }).join('');
@@ -819,12 +895,14 @@
     },
     show(s) {
       this.state = s;
-      const e = $('#cloudst');
-      if (!e) return;
-      const map = { sync: ['☁ 同步中', ''], ok: ['☁ 已同步', 'ok'], err: ['☁ 離線', 'bad'], auth: ['☁ 密碼錯誤', 'bad'] };
-      const [t, cls] = map[s] || ['', ''];
-      e.textContent = t; e.className = 'cloudst ' + cls; e.hidden = !t;
-      e.title = s === 'ok' ? '資料存在 Google 試算表　最後同步 ' + new Date(db.cloud.lastOk).toLocaleTimeString('zh-TW', { hour12: false }) : this.err;
+      const map = { sync: ['同步中…', 'sync'], ok: ['已同步', 'ok'], err: ['離線', 'bad'], auth: ['密碼錯誤', 'bad'] };
+      const [t, cls] = this.on() ? (map[s] || ['連線中…', 'sync']) : ['未連線', 'off'];
+      const tip = !this.on() ? '尚未連線 Google 雲端，資料只存在這台裝置' : s === 'ok' ? '資料存在 Google 試算表　最後同步 ' + new Date(db.cloud.lastOk).toLocaleTimeString('zh-TW', { hour12: false }) : this.err;
+      document.querySelectorAll('[data-act=cloudst]').forEach((e) => {
+        e.className = 'cloudst ' + cls + (e.classList.contains('m-only') ? ' m-only' : '');
+        e.innerHTML = `<span class="dotc"></span><span class="ct"><small>Google 雲端</small>${t}</span>`;
+        e.title = tip; e.hidden = false;
+      });
       const box = $('#cloudinfo'); if (box) box.innerHTML = cloudInfo();
     },
   };
@@ -941,18 +1019,20 @@
   }
 
   /* ---------- 事件 ---------- */
-  const itemOf = (el) => { const a = el.closest('.item'); return a && db.items.find((x) => x.id === a.dataset.id); };
+  const itemOf = (el) => { const a = el.closest('[data-id]'); return a && db.items.find((x) => x.id === a.dataset.id); };
   document.addEventListener('click', (e) => {
     if (e.target.closest('.modal')) return;
-    const b = e.target.closest('[data-act],[data-tag]');
+    const b = e.target.closest('[data-act],[data-tag],[data-mode]');
     if (!b) return;
-    if (b.dataset.tag != null && !b.dataset.act) { view.tag = view.tag === b.dataset.tag ? '' : b.dataset.tag; renderList(); return; }
+    if (b.dataset.mode) { listMode = b.dataset.mode; localSet('taxid.mode', listMode); renderList(); return; }
+    if (b.dataset.tag != null && !b.dataset.act) { view.tag = view.tag === b.dataset.tag && b.dataset.tag ? '' : b.dataset.tag; renderList(); document.body.classList.remove('nav-open'); return; }
     const it = itemOf(b), act = b.dataset.act;
     const q = view.q.trim(), qd = T.clean(q);
     switch (act) {
       case 'add': editForm(null, /^\d{8}$/.test(qd) && /^[\d\s-]+$/.test(q) ? { no: qd } : null); break;
       case 'tools': toolsMenu(); break;
       case 'cloudst': cloudBox(); break;
+      case 'sortrecent': view.sort = 'recent'; localSet('taxid.sort', 'recent'); $('#sort').value = 'recent'; view.tag = ''; renderList(); break;
       case 'import': pickFile('.xlsx,.csv,.txt', importFile); break;
       case 'copyno': copyItem(it, 'no'); break;
       case 'copyname': copyItem(it, 'name'); break;

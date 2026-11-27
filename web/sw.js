@@ -1,6 +1,6 @@
 // 有網路時一律抓最新版（避免 iPhone 主畫面卡舊版），離線時用快取；線上查詢 API 不經過快取
-const CACHE = 'taxid-v2';
-const SHELL = ['./', 'index.html', 'styles.css?v=2', 'config.js?v=2', 'taxid.js?v=2', 'xlsx.js?v=2', 'app.js?v=2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'taxid-v3';
+const SHELL = ['./', 'index.html', 'styles.css?v=3', 'config.js?v=3', 'taxid.js?v=3', 'xlsx.js?v=3', 'app.js?v=3', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
